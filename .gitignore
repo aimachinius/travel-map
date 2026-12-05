@@ -44,5 +44,10 @@ ecc-install.json
 # Temporary files
 *.tmp
 *.bak
+~$*.xlsx
+~$*.docx
 
 .cache_area.json
+
+# Dataset pipeline generated media & outputs (keep code, ignore heavy videos/frames)
+dataset_pipeline/outputs/

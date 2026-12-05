@@ -1,4 +1,4 @@
-services:
+﻿services:
   db:
     image: postgis/postgis:16-3.4-alpine
     container_name: foodspot-db
@@ -89,5 +89,19 @@ services:
       backend:
         condition: service_started
 
+  ai-pipeline:
+    build:
+      context: ./dataset_pipeline
+      dockerfile: Dockerfile
+    container_name: foodspot-ai-pipeline
+    restart: unless-stopped
+    volumes:
+      - ./dataset_pipeline:/app/dataset_pipeline
+      - hf_cache:/root/.cache/huggingface
+      - torch_cache:/root/.cache/torch
+
 volumes:
   postgres_data:
+  hf_cache:
+  torch_cache:
+
