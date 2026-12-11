@@ -2,7 +2,9 @@
 
 Takes an extracted_record.json (from dataset_pipeline) and outputs:
 - status: PRIMARY_FOUND | UNKNOWN
-- primary_targets: list of predicted TARGET places with confidence scores
+- unknown_reason: None | "no_candidates" | "below_threshold"
+- comments_source: where comments text was loaded from
+- primary_targets: list of predicted TARGET places with raw (uncalibrated) model probabilities
 - mentioned_only: list of filtered NON-TARGET distractors
 """
 
@@ -19,17 +21,107 @@ import numpy as np
 from candidate_extractor import extract_candidates
 from features import CandidateSample, extract_semantic_features, extract_structured_features
 
+_MODEL_CACHE: dict[Path, dict] = {}
+
+
+def _load_bundle(model_path: Path) -> dict:
+    key = model_path.resolve()
+    if key not in _MODEL_CACHE:
+        _MODEL_CACHE[key] = joblib.load(key)
+    return _MODEL_CACHE[key]
+
+
+def _flatten_comment_items(items: object, max_comments: int = 100) -> str:
+    if isinstance(items, str):
+        return items.strip()
+    if not isinstance(items, list):
+        return ""
+    dict_items = [x for x in items if isinstance(x, dict)]
+    if dict_items and any("like_count" in x for x in dict_items):
+        dict_items.sort(key=lambda x: int(x.get("like_count") or 0), reverse=True)
+        lines = [str(x.get("text") or "").strip() for x in dict_items]
+    else:
+        lines = [
+            str(x.get("text") if isinstance(x, dict) else x or "").strip()
+            for x in items
+        ]
+    lines = [ln for ln in lines if ln]
+    return "\n".join(lines[:max_comments])
+
+
+def load_comments_for_record(
+    record: dict,
+    *,
+    record_path: Path | None = None,
+    comments_file: Path | None = None,
+    max_comments: int = 100,
+) -> tuple[str, str]:
+    """Resolve comments text consistently across inline records, files, and pipeline outputs."""
+    if comments_file is not None:
+        if comments_file.suffix.lower() == ".json":
+            payload = json.loads(comments_file.read_text(encoding="utf-8"))
+            if isinstance(payload, dict):
+                for key in ("filtered_comments", "comments", "raw_comments"):
+                    txt = _flatten_comment_items(payload.get(key), max_comments=max_comments)
+                    if txt:
+                        return txt, f"comments_file:{comments_file.name}"
+                return "", f"comments_file:{comments_file.name}"
+            return _flatten_comment_items(payload, max_comments=max_comments), f"comments_file:{comments_file.name}"
+        return comments_file.read_text(encoding="utf-8").strip(), f"comments_file:{comments_file.name}"
+
+    for key in ("comments_text", "top_comments", "filtered_comments", "raw_comments"):
+        txt = _flatten_comment_items(record.get(key), max_comments=max_comments)
+        if txt:
+            return txt, f"record.{key}"
+
+    if record_path is not None:
+        gt_dir = record_path.resolve().parent / "get_text"
+        if gt_dir.is_dir():
+            vid = str(record.get("video_id") or "").strip()
+            candidates: list[Path] = []
+            if vid:
+                exact = gt_dir / f"{vid}_data.json"
+                if exact.is_file():
+                    candidates.append(exact)
+            candidates.extend(p for p in sorted(gt_dir.glob("*_data.json")) if p not in candidates)
+            for gt_json in candidates:
+                payload = json.loads(gt_json.read_text(encoding="utf-8"))
+                if not isinstance(payload, dict):
+                    continue
+                fc = _flatten_comment_items(payload.get("filtered_comments"), max_comments=max_comments)
+                if fc:
+                    return fc, f"get_text:{gt_json.name}:filtered_comments"
+                raw_all = list(payload.get("raw_comments") or []) + list(payload.get("raw_replies") or [])
+                rc = _flatten_comment_items(raw_all, max_comments=max_comments)
+                if rc:
+                    return rc, f"get_text:{gt_json.name}:raw_comments"
+
+    return "", "none"
+
 
 def predict_from_record(
     record: dict,
     *,
     model_path: Path = Path(__file__).resolve().parent / "artifacts" / "best_model.joblib",
-    comments_text: str = "",
+    comments_text: str | None = None,
+    record_path: Path | None = None,
+    comments_file: Path | None = None,
+    max_candidates: int = 20,
 ) -> dict:
-    bundle = joblib.load(model_path)
+    bundle = _load_bundle(model_path)
     clf = bundle["model"]
     threshold = float(bundle["threshold"])
     uses_semantic = bool(bundle["uses_semantic"])
+
+    if comments_text is None:
+        resolved_comments, comments_source = load_comments_for_record(
+            record,
+            record_path=record_path,
+            comments_file=comments_file,
+        )
+    else:
+        resolved_comments = comments_text
+        comments_source = "explicit" if comments_text.strip() else "explicit_empty"
 
     cap_full = str(record.get("caption_text") or "")
     places_gt = record.get("places_from_get_text") or []
@@ -56,12 +148,15 @@ def predict_from_record(
         poi_text=poi_text,
         stt=stt,
         ocr=ocr,
-        comments=comments_text,
+        comments=resolved_comments,
+        max_candidates=max_candidates,
     )
     if not candidates:
         return {
             "video_id": record.get("video_id"),
             "status": "UNKNOWN",
+            "unknown_reason": "no_candidates",
+            "comments_source": comments_source,
             "model_name": bundle["model_name"],
             "threshold": threshold,
             "primary_targets": [],
@@ -80,7 +175,7 @@ def predict_from_record(
             poi_text=poi_text,
             stt=stt,
             ocr=ocr,
-            comments=comments_text,
+            comments=resolved_comments,
         )
         for c in candidates
     ]
@@ -106,9 +201,12 @@ def predict_from_record(
         else:
             mentioned_only.append(entry)
 
+    status = "PRIMARY_FOUND" if primary_targets else "UNKNOWN"
     return {
         "video_id": record.get("video_id"),
-        "status": "PRIMARY_FOUND" if primary_targets else "UNKNOWN",
+        "status": status,
+        "unknown_reason": None if primary_targets else "below_threshold",
+        "comments_source": comments_source,
         "model_name": bundle["model_name"],
         "threshold": threshold,
         "primary_targets": primary_targets,
@@ -124,10 +222,23 @@ def main() -> None:
         type=Path,
         default=Path(__file__).resolve().parent / "artifacts" / "best_model.joblib",
     )
+    parser.add_argument(
+        "--comments-file",
+        type=Path,
+        default=None,
+        help="Optional comments .txt or .json file (otherwise auto-loaded from record or sibling get_text/*_data.json)",
+    )
+    parser.add_argument("--max-candidates", type=int, default=20)
     args = parser.parse_args()
 
     record = json.loads(args.record_json.read_text(encoding="utf-8"))
-    out = predict_from_record(record, model_path=args.model)
+    out = predict_from_record(
+        record,
+        model_path=args.model,
+        record_path=args.record_json,
+        comments_file=args.comments_file,
+        max_candidates=args.max_candidates,
+    )
     print(json.dumps(out, ensure_ascii=False, indent=2))
 
 

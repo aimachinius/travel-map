@@ -57,21 +57,27 @@ def compute_metrics(
     precision = float(precision_score(y_true, y_pred, zero_division=0))
     recall = float(recall_score(y_true, y_pred, zero_division=0))
     f1 = float(f1_score(y_true, y_pred, zero_division=0))
+    macro_f1 = float(f1_score(y_true, y_pred, average="macro", zero_division=0))
+    weighted_f1 = float(f1_score(y_true, y_pred, average="weighted", zero_division=0))
+    accuracy = float((y_true == y_pred).mean()) if len(y_true) else 0.0
 
-    # Video-level Top-1 Accuracy & Exact Video Match (multi-target aware)
+    # Video-level Raw Rank Top-1, Thresholded Top-1 & Exact Video Match (multi-target aware)
     by_video: dict[str, list[tuple[float, int, int]]] = defaultdict(list)
     for s, prob, pred in zip(samples, probs, y_pred):
         by_video[s.video_id].append((float(prob), s.label, int(pred)))
 
-    top1_hits = 0
+    raw_top1_hits = 0
+    th_top1_hits = 0
     exact_video_hits = 0
     videos_with_target = 0
     for vid, items in by_video.items():
         if any(lbl == 1 for _, lbl, _ in items):
             videos_with_target += 1
             best_prob, best_lbl, _ = max(items, key=lambda t: t[0])
-            if best_lbl == 1 and best_prob >= threshold:
-                top1_hits += 1
+            if best_lbl == 1:
+                raw_top1_hits += 1
+                if best_prob >= threshold:
+                    th_top1_hits += 1
         if all(lbl == pred for _, lbl, pred in items):
             exact_video_hits += 1
 
@@ -80,7 +86,11 @@ def compute_metrics(
         "precision": round(precision, 4),
         "recall": round(recall, 4),
         "f1": round(f1, 4),
-        "video_top1_accuracy": round(top1_hits / videos_with_target, 4) if videos_with_target else 0.0,
+        "macro_f1": round(macro_f1, 4),
+        "weighted_f1": round(weighted_f1, 4),
+        "accuracy": round(accuracy, 4),
+        "raw_video_top1_accuracy": round(raw_top1_hits / videos_with_target, 4) if videos_with_target else 0.0,
+        "thresholded_video_top1_accuracy": round(th_top1_hits / videos_with_target, 4) if videos_with_target else 0.0,
         "video_exact_match": round(exact_video_hits / n_videos, 4) if n_videos else 0.0,
         "confusion_matrix": {"tn": int(tn), "fp": int(fp), "fn": int(fn), "tp": int(tp)},
     }
@@ -100,7 +110,8 @@ def tune_threshold_on_val(
             "precision": m["precision"],
             "recall": m["recall"],
             "f1": m["f1"],
-            "video_top1_accuracy": m["video_top1_accuracy"],
+            "raw_video_top1_accuracy": m["raw_video_top1_accuracy"],
+            "thresholded_video_top1_accuracy": m["thresholded_video_top1_accuracy"],
         })
         if m["f1"] > best_f1:
             best_f1 = m["f1"]
@@ -223,8 +234,29 @@ def _extract_feature_importance(clf, feature_names: list[str]) -> list[dict]:
     return [{"feature": f, "importance": round(float(v), 4)} for f, v in pairs[:12]]
 
 
+def _plot_feature_importance(fi: list[dict], title: str, out_path: Path) -> Path:
+    fi_rev = list(reversed(fi))
+    f_names = [item["feature"] for item in fi_rev]
+    f_vals = [item["importance"] * 100 for item in fi_rev]
+    colors = ["#f97316" if fn.startswith("e5_") else "#14b8a6" for fn in f_names]
+    fig, ax = plt.subplots(figsize=(9.4, 5.4))
+    bars = ax.barh(f_names, f_vals, color=colors, zorder=3)
+    max_v = max(f_vals) if f_vals else 10.0
+    for b in bars:
+        w_val = b.get_width()
+        ax.text(w_val + max_v * 0.015, b.get_y() + b.get_height() / 2, f"{w_val:.1f}%", va="center", fontsize=8.5)
+    ax.set_xlim(0, max_v * 1.18)
+    ax.set_xlabel("Relative Importance (%)")
+    ax.set_title(title, fontsize=10.8, fontweight="bold")
+    ax.grid(axis="x", linestyle="--", alpha=0.45, zorder=0)
+    fig.tight_layout()
+    fig.savefig(out_path, dpi=300, bbox_inches="tight")
+    plt.close(fig)
+    return out_path
+
+
 def generate_charts(report: dict, charts_dir: Path) -> list[Path]:
-    """Generate 5 publication-ready 300-DPI PNG charts for the PBL report."""
+    """Generate publication-ready 300-DPI PNG charts for the PBL report."""
     charts_dir.mkdir(parents=True, exist_ok=True)
     plt.rcParams["font.family"] = "DejaVu Sans"
     plt.rcParams["axes.edgecolor"] = "#cbd5e1"
@@ -238,8 +270,8 @@ def generate_charts(report: dict, charts_dir: Path) -> list[Path]:
     metrics_cfg = [
         ("precision", "Precision", "#3b82f6"),
         ("recall", "Recall", "#10b981"),
-        ("f1", "F1-Score", "#f59e0b"),
-        ("video_top1_accuracy", "Video Top-1", "#8b5cf6"),
+        ("f1", "Binary F1", "#f59e0b"),
+        ("thresholded_video_top1_accuracy", "Th-VidTop1", "#8b5cf6"),
     ]
     x = np.arange(len(names))
     w = 0.19
@@ -254,7 +286,7 @@ def generate_charts(report: dict, charts_dir: Path) -> list[Path]:
     ax.set_xticklabels(short_names, fontsize=9)
     ax.set_ylim(0, 112)
     ax.set_ylabel("Score (%)")
-    ax.set_title("Model Comparison on Locked Test Set (141 Verified Videos)", fontsize=12, fontweight="bold")
+    ax.set_title("Model Comparison on Locked Test Set (Oracle Candidates, 141 Verified Videos)", fontsize=11.5, fontweight="bold")
     ax.grid(axis="y", linestyle="--", alpha=0.45, zorder=0)
     ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.14), ncol=4, frameon=False)
     p1 = charts_dir / "1_model_comparison.png"
@@ -263,54 +295,56 @@ def generate_charts(report: dict, charts_dir: Path) -> list[Path]:
     plt.close(fig)
     saved.append(p1)
 
-    # 2. Modality Ablation Study (Locked Test)
+    # 2. Modality Ablation Study (Locked Test — Binary F1, Thresholded Top-1, Raw Rank Top-1)
     abl = report["ablation_study"]
     a_labels = list(abl.keys())
     a_short = [lbl.replace(" (", "\n(") for lbl in a_labels]
     a_f1 = [abl[k]["f1"] * 100 for k in a_labels]
-    a_top1 = [abl[k]["video_top1_accuracy"] * 100 for k in a_labels]
+    a_th_top1 = [abl[k]["thresholded_video_top1_accuracy"] * 100 for k in a_labels]
+    a_raw_top1 = [abl[k]["raw_video_top1_accuracy"] * 100 for k in a_labels]
     xa = np.arange(len(a_labels))
-    fig, ax = plt.subplots(figsize=(9.5, 4.8))
-    b1 = ax.bar(xa - 0.19, a_f1, width=0.36, label="Test F1-Score (%)", color="#0ea5e9", zorder=3)
-    b2 = ax.bar(xa + 0.19, a_top1, width=0.36, label="Video Top-1 Accuracy (%)", color="#6366f1", zorder=3)
-    for b in list(b1) + list(b2):
+    wa = 0.25
+    fig, ax = plt.subplots(figsize=(10.2, 5.0))
+    b1 = ax.bar(xa - wa, a_f1, width=wa, label="Binary F1-Score (%)", color="#0ea5e9", zorder=3)
+    b2 = ax.bar(xa, a_th_top1, width=wa, label="Thresholded VidTop1 (%)", color="#6366f1", zorder=3)
+    b3 = ax.bar(xa + wa, a_raw_top1, width=wa, label="Raw Rank Top-1 (%)", color="#10b981", zorder=3)
+    for b in list(b1) + list(b2) + list(b3):
         h = b.get_height()
-        ax.text(b.get_x() + b.get_width() / 2, h + 1.1, f"{h:.1f}%", ha="center", va="bottom", fontsize=8.5, fontweight="bold")
+        ax.text(b.get_x() + b.get_width() / 2, h + 1.0, f"{h:.1f}", ha="center", va="bottom", fontsize=7.6, fontweight="bold")
     ax.set_xticks(xa)
-    ax.set_xticklabels(a_short, fontsize=9)
-    ax.set_ylim(0, 112)
+    ax.set_xticklabels(a_short, fontsize=8.8)
+    ax.set_ylim(0, 114)
     ax.set_ylabel("Score (%)")
-    ax.set_title("Modality Ablation Study on Locked Test Set", fontsize=12, fontweight="bold")
+    ax.set_title("Modality Ablation Study — RandomForest (Locked Test, Val-tuned Threshold)", fontsize=11.5, fontweight="bold")
     ax.grid(axis="y", linestyle="--", alpha=0.45, zorder=0)
-    ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.15), ncol=2, frameon=False)
+    ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.15), ncol=3, frameon=False)
     p2 = charts_dir / "2_ablation_study.png"
     fig.tight_layout()
     fig.savefig(p2, dpi=300, bbox_inches="tight")
     plt.close(fig)
     saved.append(p2)
 
-    # 3. Feature Importance (Top 12)
-    fi = report.get("feature_importance") or []
-    if fi:
-        fi_rev = list(reversed(fi))
-        f_names = [item["feature"] for item in fi_rev]
-        f_vals = [item["importance"] * 100 for item in fi_rev]
-        colors = ["#f97316" if fn.startswith("e5_") else "#14b8a6" for fn in f_names]
-        fig, ax = plt.subplots(figsize=(9.2, 5.4))
-        bars = ax.barh(f_names, f_vals, color=colors, zorder=3)
-        max_v = max(f_vals) if f_vals else 10.0
-        for b in bars:
-            w_val = b.get_width()
-            ax.text(w_val + max_v * 0.015, b.get_y() + b.get_height() / 2, f"{w_val:.1f}%", va="center", fontsize=8.5)
-        ax.set_xlim(0, max_v * 1.18)
-        ax.set_xlabel("Relative Importance (%)")
-        ax.set_title("Top 12 Most Important Features (Teal = Structured, Orange = E5 Semantic)", fontsize=11, fontweight="bold")
-        ax.grid(axis="x", linestyle="--", alpha=0.45, zorder=0)
-        p3 = charts_dir / "3_feature_importance.png"
-        fig.tight_layout()
-        fig.savefig(p3, dpi=300, bbox_inches="tight")
-        plt.close(fig)
-        saved.append(p3)
+    # 3A. Feature Importance — Deployed Winning Model (RandomForest, 20 structured features)
+    rf_fi = report.get("rf_feature_importance") or []
+    if rf_fi:
+        saved.append(
+            _plot_feature_importance(
+                rf_fi,
+                "Top 12 Feature Importances — Deployed RandomForest (20 Structured Features)",
+                charts_dir / "3_feature_importance.png",
+            )
+        )
+
+    # 3B. Feature Importance — Comparison Hybrid Model (E5 + LightGBM, 25 features)
+    hyb_fi = report.get("hybrid_lgbm_feature_importance") or []
+    if hyb_fi:
+        saved.append(
+            _plot_feature_importance(
+                hyb_fi,
+                "Top 12 Feature Importances — Hybrid: E5 + LightGBM (Comparison Only)",
+                charts_dir / "3b_feature_importance_hybrid_lgbm.png",
+            )
+        )
 
     # 4. Confusion Matrix (Best Model on Locked Test)
     best_name = report["best_model"]
@@ -376,19 +410,22 @@ def generate_charts(report: dict, charts_dir: Path) -> list[Path]:
 
 def write_markdown_report(report: dict, md_path: Path) -> None:
     ds = report["dataset_summary"]
+    best_test = report["model_comparison"][report["best_model"]]["test"]
     lines = [
-        "# FoodSpot AI Part 1 — Báo cáo Đánh giá & So sánh Mô hình",
+        "# FoodSpot AI Part 1 — Báo cáo Đánh giá & So sánh Mô hình (Tầng 2 — Candidate Classification)",
         "",
         f"> **Trạng thái dữ liệu:** `include_draft={ds['include_draft']}` | "
         f"Tổng: **{ds['total_videos']} video ({ds['total_candidates']} ứng viên)** | "
         f"Train: `{ds['splits']['train']['videos']} video ({ds['splits']['train']['candidates']} ứng viên)` | "
         f"Val: `{ds['splits']['val']['videos']} video ({ds['splits']['val']['candidates']} ứng viên)` | "
         f"Test (khóa kín): `{ds['splits']['test']['videos']} video ({ds['splits']['test']['candidates']} ứng viên)`",
+        ">",
+        "> **Phạm vi bài toán:** Phân loại nhị phân `YES` (`PRIMARY_REVIEW_TARGET`) / `NO` (`NON_TARGET`) trên danh sách ứng viên đã chuẩn hóa, kết hợp ngưỡng từ chối `UNKNOWN` chọn hoàn toàn trên Validation (không phải phân loại đa lớp 6 vai trò; xác suất `prob` là xác suất thô chưa hiệu chuẩn). Kết quả pipeline tự động toàn trình được báo cáo riêng tại `e2e_report.md`.",
         "",
         "## Bảng 1: So sánh các mô hình tự train (trên tập Test khóa kín)",
         "",
-        "| Mô hình | Train (s) | Val F1 | Threshold | Test Prec | Test Rec | **Test F1** | Test VidTop1 | Exact Video |",
-        "| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
+        "| Mô hình | Train (s) | Val F1 | Th (Val) | Test Prec | Test Rec | **Binary F1** | Th-VidTop1 | Raw Top-1 | Exact Video |",
+        "| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
     ]
     for name, res in report["model_comparison"].items():
         t = res["test"]
@@ -397,30 +434,53 @@ def write_markdown_report(report: dict, md_path: Path) -> None:
         lines.append(
             f"| {name}{star} | {res['train_seconds']}s | {v['f1']:.3f} | {res['threshold']:.2f} | "
             f"{t['precision']:.3f} | {t['recall']:.3f} | **{t['f1']:.3f}** | "
-            f"{t['video_top1_accuracy']*100:.1f}% | {t['video_exact_match']*100:.1f}% |"
+            f"{t['thresholded_video_top1_accuracy']*100:.1f}% | {t['raw_video_top1_accuracy']*100:.1f}% | "
+            f"{t['video_exact_match']*100:.1f}% |"
         )
 
+    cm = best_test["confusion_matrix"]
     lines.extend([
         "",
-        "## Bảng 2: Ablation Study theo nguồn dữ liệu (trên tập Test)",
+        f"- **Chỉ số bổ sung của mô hình được chọn (`{report['best_model']}` — "
+        f"{'25 đặc trưng Hybrid' if report['model_comparison'][report['best_model']]['uses_semantic'] else '20 đặc trưng cấu trúc, không dùng E5 lúc triển khai'}):** "
+        f"Accuracy = `{best_test['accuracy']:.4f}`, Binary F1 = `{best_test['f1']:.4f}`, "
+        f"Macro F1 = `{best_test['macro_f1']:.4f}`, Weighted F1 = `{best_test['weighted_f1']:.4f}`, "
+        f"Confusion Matrix = `TN={cm['tn']}, FP={cm['fp']}, FN={cm['fn']}, TP={cm['tp']}`.",
+        "- *Ghi chú chỉ số Top-1:* `Raw Top-1` chỉ kiểm tra ứng viên xác suất cao nhất có phải nhãn `YES` không (thuần xếp hạng); `Th-VidTop1` (`Thresholded Video Top-1 Accuracy`) yêu cầu thêm điều kiện xác suất đó `>= threshold`.",
         "",
-        "| Tổ hợp nguồn dữ liệu | Precision | Recall | **F1-score** | VidTop1 |",
-        "| :--- | :---: | :---: | :---: | :---: |",
+        "## Bảng 2: Ablation Study theo nguồn dữ liệu — RandomForest (trên tập Test)",
+        "",
+        "| Tổ hợp nguồn dữ liệu | Th (Val) | Precision | Recall | **Binary F1** | Th-VidTop1 | Raw Top-1 | Exact Video |",
+        "| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
     ])
     for cfg, m in report["ablation_study"].items():
         lines.append(
-            f"| {cfg} | {m['precision']:.3f} | {m['recall']:.3f} | **{m['f1']:.3f}** | {m['video_top1_accuracy']*100:.1f}% |"
+            f"| {cfg} | {m['threshold']:.2f} | {m['precision']:.3f} | {m['recall']:.3f} | "
+            f"**{m['f1']:.3f}** | {m['thresholded_video_top1_accuracy']*100:.1f}% | "
+            f"{m['raw_video_top1_accuracy']*100:.1f}% | {m['video_exact_match']*100:.1f}% |"
         )
 
     lines.extend([
         "",
-        "## Bảng 3: Top đặc trưng quan trọng nhất (Feature Importance — LightGBM)",
+        "## Bảng 3A: Top đặc trưng quan trọng nhất — RandomForest (Mô hình triển khai, 20 đặc trưng cấu trúc)",
         "",
         "| Hạng | Đặc trưng | Mức đóng góp |",
         "| :---: | :--- | :---: |",
     ])
-    for idx, item in enumerate(report["feature_importance"][:10], start=1):
+    for idx, item in enumerate(report.get("rf_feature_importance", [])[:12], start=1):
         lines.append(f"| {idx} | `{item['feature']}` | {item['importance']*100:.1f}% |")
+
+    hyb_fi = report.get("hybrid_lgbm_feature_importance") or []
+    if hyb_fi:
+        lines.extend([
+            "",
+            "## Bảng 3B: Top đặc trưng quan trọng nhất — Hybrid: E5 + LightGBM (Chỉ dùng so sánh thực nghiệm)",
+            "",
+            "| Hạng | Đặc trưng | Mức đóng góp |",
+            "| :---: | :--- | :---: |",
+        ])
+        for idx, item in enumerate(hyb_fi[:12], start=1):
+            lines.append(f"| {idx} | `{item['feature']}` | {item['importance']*100:.1f}% |")
 
     lines.extend([
         "",
@@ -429,8 +489,13 @@ def write_markdown_report(report: dict, md_path: Path) -> None:
         "| Vai trò (`role`) | Đúng / Tổng | Độ chính xác |",
         "| :--- | :---: | :---: |",
     ])
-    for role, st in report["error_analysis_by_role"].items():
-        lines.append(f"| `{role}` | {st['correct']} / {st['total']} | {st['accuracy']*100:.1f}% |")
+    all_roles = ["TARGET", "OTHER", "COMPARISON", "PAST", "QUESTION", "FUTURE"]
+    for role in all_roles:
+        st = report["error_analysis_by_role"].get(role)
+        if st:
+            lines.append(f"| `{role}` | {st['correct']} / {st['total']} | {st['accuracy']*100:.1f}% |")
+        else:
+            lines.append(f"| `{role}` | 0 / 0 | _N/A (0 mẫu trên Test)_ |")
 
     if report["test_mistakes"]:
         lines.extend(["", "### Các ca dự đoán nhầm trên tập Test:"])
@@ -444,13 +509,14 @@ def write_markdown_report(report: dict, md_path: Path) -> None:
         "",
         f"## Bảng 5: Quét ngưỡng `UNKNOWN` (`threshold`) trên tập Validation — `{report['best_model']}`",
         "",
-        "| Threshold | Precision | Recall | F1-score | VidTop1 |",
-        "| :---: | :---: | :---: | :---: | :---: |",
+        "| Threshold | Precision | Recall | Binary F1 | Th-VidTop1 | Raw Top-1 |",
+        "| :---: | :---: | :---: | :---: | :---: | :---: |",
     ])
     for row in report["threshold_sweep_val"]:
         lines.append(
             f"| {row['threshold']:.2f} | {row['precision']:.3f} | {row['recall']:.3f} | "
-            f"{row['f1']:.3f} | {row['video_top1_accuracy']*100:.1f}% |"
+            f"{row['f1']:.3f} | {row['thresholded_video_top1_accuracy']*100:.1f}% | "
+            f"{row['raw_video_top1_accuracy']*100:.1f}% |"
         )
 
     md_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -526,11 +592,12 @@ def main() -> None:
     best_test_probs = np.zeros(len(te_samples))
     best_threshold = 0.5
     best_sweep: list[dict] = []
-    lgbm_importance: list[dict] = []
+    rf_importance: list[dict] = []
+    hybrid_lgbm_importance: list[dict] = []
 
     print("\n=== TABLE 1: MODEL COMPARISON (Val selection -> Locked Test) ===")
-    print(f"{'Model':<26} | {'Time':>5} | {'ValF1':>5} | {'Th':>4} | {'TPrec':>5} | {'TRec':>5} | {'TF1':>5} | {'VidTop1':>7}")
-    print("-" * 82)
+    print(f"{'Model':<26} | {'Time':>5} | {'ValF1':>5} | {'Th':>4} | {'TPrec':>5} | {'TRec':>5} | {'TF1':>5} | {'ThTop1':>6} | {'RawT1':>6}")
+    print("-" * 92)
 
     for name, X_tr, X_va, X_te, uses_sem in model_specs:
         clf, va_probs, te_probs, train_sec = _fit_and_score_model(name, X_tr, y_tr, X_va, y_va, X_te)
@@ -548,19 +615,21 @@ def main() -> None:
         print(
             f"{name:<26} | {train_sec:4.2f}s | {val_m['f1']:5.3f} | {th:4.2f} | "
             f"{test_m['precision']:5.3f} | {test_m['recall']:5.3f} | {test_m['f1']:5.3f} | "
-            f"{test_m['video_top1_accuracy']*100:6.1f}%"
+            f"{test_m['thresholded_video_top1_accuracy']*100:5.1f}% | {test_m['raw_video_top1_accuracy']*100:5.1f}%"
         )
 
-        if name == "Hybrid: E5 + LightGBM":
-            lgbm_importance = _extract_feature_importance(clf, ALL_FEATURE_NAMES)
-        elif name == "LightGBM" and not lgbm_importance:
-            lgbm_importance = _extract_feature_importance(clf, STRUCTURED_FEATURE_NAMES)
+        if name == "RandomForest":
+            rf_importance = _extract_feature_importance(clf, STRUCTURED_FEATURE_NAMES)
+        elif name == "Hybrid: E5 + LightGBM":
+            hybrid_lgbm_importance = _extract_feature_importance(clf, ALL_FEATURE_NAMES)
+        elif name == "LightGBM" and not hybrid_lgbm_importance:
+            hybrid_lgbm_importance = _extract_feature_importance(clf, STRUCTURED_FEATURE_NAMES)
 
         best_val_prev = comparison.get(best_name, {}).get("val", {})
-        cur_val_key = (val_m["f1"], val_m["video_top1_accuracy"], val_m["video_exact_match"])
+        cur_val_key = (val_m["f1"], val_m["thresholded_video_top1_accuracy"], val_m["video_exact_match"])
         prev_val_key = (
             best_val_f1,
-            best_val_prev.get("video_top1_accuracy", -1.0),
+            best_val_prev.get("thresholded_video_top1_accuracy", -1.0),
             best_val_prev.get("video_exact_match", -1.0),
         )
         if cur_val_key > prev_val_key:
@@ -593,10 +662,12 @@ def main() -> None:
         _, va_p, te_p, _ = _fit_and_score_model("RandomForest", X_tr_a, y_tr, X_va_a, y_va, X_te_a)
         th_a, _ = tune_threshold_on_val(va_samples, va_p)
         m_a = compute_metrics(te_samples, te_p, threshold=th_a)
+        m_a["threshold"] = th_a
         ablation_results[cfg_name] = m_a
         print(
-            f"  {cfg_name:<40} | Prec={m_a['precision']:.3f} | Rec={m_a['recall']:.3f} | "
-            f"F1={m_a['f1']:.3f} | VidTop1={m_a['video_top1_accuracy']*100:.1f}%"
+            f"  {cfg_name:<40} | Th={th_a:.2f} | Prec={m_a['precision']:.3f} | Rec={m_a['recall']:.3f} | "
+            f"F1={m_a['f1']:.3f} | ThTop1={m_a['thresholded_video_top1_accuracy']*100:.1f}% | "
+            f"RawT1={m_a['raw_video_top1_accuracy']*100:.1f}%"
         )
 
     role_summary, test_mistakes = error_analysis_by_role(te_samples, best_test_probs, best_threshold)
@@ -616,7 +687,9 @@ def main() -> None:
         "best_threshold": best_threshold,
         "model_comparison": comparison,
         "ablation_study": ablation_results,
-        "feature_importance": lgbm_importance,
+        "rf_feature_importance": rf_importance,
+        "hybrid_lgbm_feature_importance": hybrid_lgbm_importance,
+        "feature_importance": rf_importance if best_name == "RandomForest" else hybrid_lgbm_importance,
         "error_analysis_by_role": role_summary,
         "test_mistakes": test_mistakes,
         "threshold_sweep_val": best_sweep,

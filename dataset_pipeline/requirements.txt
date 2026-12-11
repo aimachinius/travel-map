@@ -7,7 +7,7 @@ yt-dlp>=2024.1.0
 requests>=2.31.0
 openpyxl>=3.1.0
 scikit-learn>=1.4.0
-lightgbm>=4.0.0
+lightgbm>=4.7.0  # supports eval_X/eval_y fit API without deprecation warnings
 
 # GetText (TikTok scraper + comment location filter)
 playwright>=1.40.0
