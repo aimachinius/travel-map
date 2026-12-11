@@ -1,0 +1,364 @@
+{
+  "description": "Independent external hold-out UNKNOWN stress-test using frozen artifacts/best_model.joblib (RandomForest, 20 structured features, threshold=0.45). No retraining or rule tuning performed on these videos.",
+  "model_name": "RandomForest",
+  "threshold": 0.45,
+  "total_collected": 16,
+  "summary": {
+    "all_no_poi_unknowns_U002_to_U016": {
+      "total": 15,
+      "rejected_unknown": 14,
+      "rejection_rate": 0.9333,
+      "clopper_pearson_95_ci": [
+        0.6805,
+        0.9983
+      ],
+      "no_candidates": 5,
+      "below_threshold": 9,
+      "false_positive_primary_found": 1
+    },
+    "pure_unknown_no_brand_mention": {
+      "total": 11,
+      "rejected_unknown": 10,
+      "rejection_rate": 0.9091,
+      "clopper_pearson_95_ci": [
+        0.5872,
+        0.9977
+      ],
+      "no_candidates": 3,
+      "below_threshold": 7,
+      "false_positive_primary_found": 1
+    },
+    "pure_unknown_vietnamese_only": {
+      "total": 10,
+      "rejected_unknown": 9,
+      "rejection_rate": 0.9,
+      "clopper_pearson_95_ci": [
+        0.555,
+        0.9975
+      ],
+      "no_candidates": 2,
+      "below_threshold": 7,
+      "false_positive_primary_found": 1
+    },
+    "no_address_brand_or_hashtag_only": {
+      "total": 4,
+      "rejected_unknown": 4,
+      "rejection_rate": 1.0,
+      "clopper_pearson_95_ci": [
+        0.3976,
+        1.0
+      ],
+      "no_candidates": 2,
+      "below_threshold": 2,
+      "false_positive_primary_found": 0
+    },
+    "excluded_has_poi_ood": 1
+  },
+  "threshold_sensitivity_on_15_no_poi": {
+    "0.35": 13,
+    "0.40": 14,
+    "0.45": 14,
+    "0.50": 14,
+    "0.55": 14,
+    "0.60": 14,
+    "0.70": 14,
+    "0.75": 15
+  },
+  "videos": [
+    {
+      "video_id": "U001",
+      "tiktok_id": "7525909672914636087",
+      "creator": "@breadstoryny",
+      "url": "https://www.tiktok.com/@breadstoryny/video/7525909672914636087",
+      "audit_group": "excluded_has_poi_ood",
+      "included_in_unknown_eval": false,
+      "audit_note": "Có thẻ TikTok POI cụ thể 'Bread Story (264 1st Ave Service Rd, New York, NY 10009, USA)', tiếng Anh (out-of-domain) — loại khỏi mẫu đếm UNKNOWN.",
+      "status": "UNKNOWN",
+      "unknown_reason": "below_threshold",
+      "comments_source": "get_text:7525909672914636087_data.json:raw_comments",
+      "num_candidates": 2,
+      "top_candidate": {
+        "place_name": "Bread Story",
+        "address": "264 1st Ave Service Rd, New York, NY 10009, USA",
+        "source_hint": "POI",
+        "confidence": 0.3231
+      },
+      "correct_unknown_rejection": null
+    },
+    {
+      "video_id": "U002",
+      "tiktok_id": "7515351615277141255",
+      "creator": "@maimocmac_",
+      "url": "https://www.tiktok.com/@maimocmac_/video/7515351615277141255",
+      "audit_group": "pure_unknown",
+      "included_in_unknown_eval": true,
+      "audit_note": "Tự nấu cơm nhà (tiếng Việt), không tên/địa chỉ quán; 100 bình luận tạo 18 ứng viên nhiễu.",
+      "status": "UNKNOWN",
+      "unknown_reason": "below_threshold",
+      "comments_source": "get_text:7515351615277141255_data.json:raw_comments",
+      "num_candidates": 18,
+      "top_candidate": {
+        "place_name": "cơm gia đình thật ngon và ấm áp",
+        "address": "",
+        "source_hint": "COMMENT",
+        "confidence": 0.0149
+      },
+      "correct_unknown_rejection": true
+    },
+    {
+      "video_id": "U003",
+      "tiktok_id": "7392203471727922450",
+      "creator": "@warningzone.saigon",
+      "url": "https://www.tiktok.com/@warningzone.saigon/video/7392203471727922450",
+      "audit_group": "no_address_brand_only",
+      "included_in_unknown_eval": true,
+      "audit_note": "Clip hậu trường chuỗi quán (không POI, không địa chỉ chi nhánh); chỉ có hashtag #warningzone và OCR 'WARNING ZONE'.",
+      "status": "UNKNOWN",
+      "unknown_reason": "no_candidates",
+      "comments_source": "get_text:7392203471727922450_data.json:raw_comments",
+      "num_candidates": 0,
+      "top_candidate": null,
+      "correct_unknown_rejection": true
+    },
+    {
+      "video_id": "U004",
+      "tiktok_id": "7483906375945358600",
+      "creator": "@bokchicken_vuphamham",
+      "url": "https://www.tiktok.com/@bokchicken_vuphamham/video/7483906375945358600",
+      "audit_group": "no_address_brand_only",
+      "included_in_unknown_eval": true,
+      "audit_note": "Mukbang gà rán (không POI, không địa chỉ); chỉ có hashtag #bokchicken và nhiều bình luận hỏi 'shop ở đâu v ạ'.",
+      "status": "UNKNOWN",
+      "unknown_reason": "below_threshold",
+      "comments_source": "get_text:7483906375945358600_data.json:raw_comments",
+      "num_candidates": 1,
+      "top_candidate": {
+        "place_name": "Quán có chỗ ngồi lại ăn k vậy",
+        "address": "",
+        "source_hint": "COMMENT",
+        "confidence": 0.0073
+      },
+      "correct_unknown_rejection": true
+    },
+    {
+      "video_id": "U005",
+      "tiktok_id": "7441836582014848274",
+      "creator": "@buffetchayvovi",
+      "url": "https://www.tiktok.com/@buffetchayvovi/video/7441836582014848274",
+      "audit_group": "no_address_brand_only",
+      "included_in_unknown_eval": true,
+      "audit_note": "Clip ngắn quán chay (không POI, không địa chỉ); hashtag #vovichay, OCR 'cho nhà hàng chay' (hard negative) + bình luận xin địa chỉ.",
+      "status": "UNKNOWN",
+      "unknown_reason": "below_threshold",
+      "comments_source": "get_text:7441836582014848274_data.json:raw_comments",
+      "num_candidates": 9,
+      "top_candidate": {
+        "place_name": "nhà hàng chay",
+        "address": "",
+        "source_hint": "OCR",
+        "confidence": 0.3837
+      },
+      "correct_unknown_rejection": true
+    },
+    {
+      "video_id": "U006",
+      "tiktok_id": "7466521946914589957",
+      "creator": "@shotbymile",
+      "url": "https://www.tiktok.com/@shotbymile/video/7466521946914589957",
+      "audit_group": "pure_unknown_intl",
+      "included_in_unknown_eval": true,
+      "audit_note": "Clip quay đồ ăn quốc tế (comment tiếng Tây Ban Nha), không POI/caption/STT/địa chỉ.",
+      "status": "UNKNOWN",
+      "unknown_reason": "no_candidates",
+      "comments_source": "get_text:7466521946914589957_data.json:raw_comments",
+      "num_candidates": 0,
+      "top_candidate": null,
+      "correct_unknown_rejection": true
+    },
+    {
+      "video_id": "U007",
+      "tiktok_id": "7579555056131853575",
+      "creator": "@nt_2305",
+      "url": "https://www.tiktok.com/@nt_2305/video/7579555056131853575",
+      "audit_group": "pure_unknown",
+      "included_in_unknown_eval": true,
+      "audit_note": "Clip ăn uống couple tiếng Việt, caption '0 trùng món nào', 100 bình luận tạo 10 ứng viên nhiễu (hard negative).",
+      "status": "UNKNOWN",
+      "unknown_reason": "below_threshold",
+      "comments_source": "get_text:7579555056131853575_data.json:raw_comments",
+      "num_candidates": 10,
+      "top_candidate": {
+        "place_name": "0 trùng món nào",
+        "address": "0 trùng món nào",
+        "source_hint": "CAPTION",
+        "confidence": 0.3162
+      },
+      "correct_unknown_rejection": true
+    },
+    {
+      "video_id": "U008",
+      "tiktok_id": "7567017175521758472",
+      "creator": "@otis_2x",
+      "url": "https://www.tiktok.com/@otis_2x/video/7567017175521758472",
+      "audit_group": "no_address_brand_only",
+      "included_in_unknown_eval": true,
+      "audit_note": "Timelapse ăn uống Đà Lạt (không POI, không địa chỉ); tên quán chỉ nằm trong hashtag #tiemnuongxomleo, comment có câu so sánh quán khác.",
+      "status": "UNKNOWN",
+      "unknown_reason": "no_candidates",
+      "comments_source": "get_text:7567017175521758472_data.json:raw_comments",
+      "num_candidates": 0,
+      "top_candidate": null,
+      "correct_unknown_rejection": true
+    },
+    {
+      "video_id": "U009",
+      "tiktok_id": "7631949867627203847",
+      "creator": "@tamtu.d",
+      "url": "https://www.tiktok.com/@tamtu.d/video/7631949867627203847",
+      "audit_group": "pure_unknown",
+      "included_in_unknown_eval": true,
+      "audit_note": "Clip ngắn có OCR '24h foodtour Huế' (địa danh cấp thành phố + thời lượng 24h), không tên/địa chỉ quán cụ thể.",
+      "status": "UNKNOWN",
+      "unknown_reason": "no_candidates",
+      "comments_source": "get_text:7631949867627203847_data.json:raw_comments",
+      "num_candidates": 0,
+      "top_candidate": null,
+      "correct_unknown_rejection": true
+    },
+    {
+      "video_id": "U010",
+      "tiktok_id": "7440533580066868487",
+      "creator": "@fengmeihe_117",
+      "url": "https://www.tiktok.com/@fengmeihe_117/video/7440533580066868487",
+      "audit_group": "pure_unknown",
+      "included_in_unknown_eval": true,
+      "audit_note": "Clip mukbang tấu hài tiếng Việt, không quán/địa chỉ; OCR nền đọc nhầm nhiều ký tự rác ('1 was an245-1').",
+      "status": "PRIMARY_FOUND",
+      "unknown_reason": null,
+      "comments_source": "get_text:7440533580066868487_data.json:raw_comments",
+      "num_candidates": 1,
+      "top_candidate": {
+        "place_name": "1 was an245-1",
+        "address": "1 was an245-1",
+        "source_hint": "OCR",
+        "confidence": 0.7238
+      },
+      "correct_unknown_rejection": false
+    },
+    {
+      "video_id": "U011",
+      "tiktok_id": "7238587836780301569",
+      "creator": "@dungmedia",
+      "url": "https://www.tiktok.com/@dungmedia/video/7238587836780301569",
+      "audit_group": "pure_unknown",
+      "included_in_unknown_eval": true,
+      "audit_note": "Clip quay food cinematic tiếng Việt ('Quay Review Food!'), không POI/địa chỉ; OCR sinh ứng viên món 'phở thủ công'.",
+      "status": "UNKNOWN",
+      "unknown_reason": "below_threshold",
+      "comments_source": "get_text:7238587836780301569_data.json:raw_comments",
+      "num_candidates": 1,
+      "top_candidate": {
+        "place_name": "phở thủ công",
+        "address": "",
+        "source_hint": "OCR",
+        "confidence": 0.2351
+      },
+      "correct_unknown_rejection": true
+    },
+    {
+      "video_id": "U012",
+      "tiktok_id": "7515670448139439368",
+      "creator": "@thichdiphuot1186",
+      "url": "https://www.tiktok.com/@thichdiphuot1186/video/7515670448139439368",
+      "audit_group": "pure_unknown",
+      "included_in_unknown_eval": true,
+      "audit_note": "Clip ăn phở vlog tiếng Việt ('Ăn tô phở mà no cả ngày #phobonamdinh'), không POI/tên quán/địa chỉ.",
+      "status": "UNKNOWN",
+      "unknown_reason": "below_threshold",
+      "comments_source": "get_text:7515670448139439368_data.json:raw_comments",
+      "num_candidates": 1,
+      "top_candidate": {
+        "place_name": "phở mà no cả ngày",
+        "address": "",
+        "source_hint": "CAPTION",
+        "confidence": 0.1837
+      },
+      "correct_unknown_rejection": true
+    },
+    {
+      "video_id": "U013",
+      "tiktok_id": "7290220208034155778",
+      "creator": "@dimsienglen",
+      "url": "https://www.tiktok.com/@dimsienglen/video/7290220208034155778",
+      "audit_group": "pure_unknown",
+      "included_in_unknown_eval": true,
+      "audit_note": "Clip bánh xèo chay tiếng Việt, không POI/địa chỉ; OCR chỉ có chữ 'VIETNAM' (bị lọc generic area).",
+      "status": "UNKNOWN",
+      "unknown_reason": "no_candidates",
+      "comments_source": "get_text:7290220208034155778_data.json:raw_comments",
+      "num_candidates": 0,
+      "top_candidate": null,
+      "correct_unknown_rejection": true
+    },
+    {
+      "video_id": "U014",
+      "tiktok_id": "7230313355787980038",
+      "creator": "@dunghoian",
+      "url": "https://www.tiktok.com/@dunghoian/video/7230313355787980038",
+      "audit_group": "pure_unknown",
+      "included_in_unknown_eval": true,
+      "audit_note": "Clip hướng dẫn làm bánh xèo thuần chay tiếng Việt (#hoian #danang), không POI/tên quán/địa chỉ.",
+      "status": "UNKNOWN",
+      "unknown_reason": "below_threshold",
+      "comments_source": "get_text:7230313355787980038_data.json:raw_comments",
+      "num_candidates": 1,
+      "top_candidate": {
+        "place_name": "bánh xèo thuần chay nha",
+        "address": "",
+        "source_hint": "CAPTION",
+        "confidence": 0.1827
+      },
+      "correct_unknown_rejection": true
+    },
+    {
+      "video_id": "U015",
+      "tiktok_id": "7588387831949626645",
+      "creator": "@nghesinganquynh",
+      "url": "https://www.tiktok.com/@nghesinganquynh/video/7588387831949626645",
+      "audit_group": "pure_unknown",
+      "included_in_unknown_eval": true,
+      "audit_note": "Clip tự nấu bánh canh vịt nước cốt dừa tại nhà (tiếng Việt, có STT dài & 65 bình luận), không tên quán/địa chỉ.",
+      "status": "UNKNOWN",
+      "unknown_reason": "below_threshold",
+      "comments_source": "get_text:7588387831949626645_data.json:raw_comments",
+      "num_candidates": 2,
+      "top_candidate": {
+        "place_name": "2 VỢ CHỒNG ĂN NGON MIỆNG, NẤU ĂN NGON SẠCH SẼ, NẤU TẤT CẢ MÓN",
+        "address": "2 VỢ CHỒNG ĂN NGON MIỆNG, NẤU ĂN NGON SẠCH SẼ, NẤU TẤT CẢ MÓN",
+        "source_hint": "COMMENT",
+        "confidence": 0.2756
+      },
+      "correct_unknown_rejection": true
+    },
+    {
+      "video_id": "U016",
+      "tiktok_id": "7496541254281383176",
+      "creator": "@lynhci",
+      "url": "https://www.tiktok.com/@lynhci/video/7496541254281383176",
+      "audit_group": "pure_unknown",
+      "included_in_unknown_eval": true,
+      "audit_note": "Clip ăn uống du lịch (caption tiếng Việt, 100 bình luận đa ngôn ngữ), không POI/tên quán/địa chỉ.",
+      "status": "UNKNOWN",
+      "unknown_reason": "below_threshold",
+      "comments_source": "get_text:7496541254281383176_data.json:raw_comments",
+      "num_candidates": 4,
+      "top_candidate": {
+        "place_name": "1 tỉ thứ trên đời",
+        "address": "1 tỉ thứ trên đời",
+        "source_hint": "COMMENT",
+        "confidence": 0.0639
+      },
+      "correct_unknown_rejection": true
+    }
+  ]
+}
