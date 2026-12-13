@@ -9,7 +9,6 @@ import re
 import unicodedata
 
 import numpy as np
-import openpyxl
 
 
 def strip_accents_lower(text: str) -> str:
@@ -116,6 +115,8 @@ def load_dataset_from_excel(
     include_draft: bool = False,
 ) -> list[CandidateSample]:
     """Load joined Extracted_Data + Place_Candidates rows from dataset_part1.xlsx."""
+    import openpyxl
+
     wb = openpyxl.load_workbook(xlsx_path, read_only=True, data_only=True)
     ws_e = wb["Extracted_Data"]
     ws_p = wb["Place_Candidates"]
