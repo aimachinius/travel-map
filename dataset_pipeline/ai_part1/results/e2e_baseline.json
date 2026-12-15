@@ -1,0 +1,1693 @@
+{
+  "match_threshold": 0.5,
+  "max_candidates": 12,
+  "model_path": "best_model.joblib",
+  "splits": {
+    "val": {
+      "split": "val",
+      "num_videos": 22,
+      "total_gt_yes": 37,
+      "total_candidates_capped": 200,
+      "total_predicted_targets": 48,
+      "videos_hitting_cap": 10,
+      "max_candidates": 12,
+      "match_threshold": 0.5,
+      "step1_recall_capped": 0.7838,
+      "step1_hits_capped": 29,
+      "step1_recall_uncapped": 0.8108,
+      "step1_hits_uncapped": 30,
+      "strict_1to1": {
+        "tp": 23,
+        "fp": 25,
+        "fn": 14,
+        "precision": 0.4792,
+        "recall": 0.6216,
+        "f1": 0.5412
+      },
+      "target_video_hit_any": {
+        "hit": 16,
+        "total": 20,
+        "rate": 0.8
+      },
+      "unknown_analysis": {
+        "true_unknown_correct": 1,
+        "true_unknown_total": 2,
+        "true_unknown_reasons": {
+          "below_threshold": 1
+        },
+        "target_false_rejected_count": 2,
+        "target_false_rejected": [
+          {
+            "video_id": "V0095",
+            "reason": "below_threshold",
+            "num_candidates": 6,
+            "max_prob": 0.3098,
+            "gt_targets": [
+              "Ital Food (Hàng Điếu, Hoàn Kiếm, Hà Nội)"
+            ]
+          },
+          {
+            "video_id": "V0127",
+            "reason": "below_threshold",
+            "num_candidates": 2,
+            "max_prob": 0.2126,
+            "gt_targets": [
+              "Cà Phê Ba Lù (Sài Gòn)"
+            ]
+          }
+        ]
+      },
+      "fp_category_counts": {
+        "wrong_branch_of_gt": 3,
+        "unlabeled_noise": 21,
+        "duplicate_of_gt": 1
+      },
+      "fn_category_counts": {
+        "missed_step1_extractor": 7,
+        "rejected_step2_below_th": 6,
+        "missed_step1_capped": 1
+      },
+      "merge_collision_count": 1,
+      "merge_collisions": [
+        {
+          "video_id": "V0141",
+          "candidate": "Chè Liên | 145 Huỳnh Thúc Kháng",
+          "source": "OCR",
+          "matched_gts": [
+            {
+              "gt": "Bún Mắm Heo Quay Bà Đông | 145 Huỳnh Thúc Kháng, Đà Nẵng",
+              "score": 1.0,
+              "via": "address"
+            },
+            {
+              "gt": "Chè Liên | 16 Đường 2/9, Đà Nẵng",
+              "score": 1.0,
+              "via": "name"
+            }
+          ]
+        }
+      ],
+      "fp_details": [
+        {
+          "video_id": "V0009",
+          "category": "wrong_branch_of_gt",
+          "place_name": "ghẹ dính",
+          "address": "5 CẢM ƠN BẠN ĐÃ CHỌN GHỆ DINH",
+          "confidence": 0.821,
+          "source": "CAPTION",
+          "ref": "Ghẹ Dính (109 Trích Sài) [name_sim=1.00]"
+        },
+        {
+          "video_id": "V0010",
+          "category": "unlabeled_noise",
+          "place_name": "Korea BBQ",
+          "address": "4 Lâu và Cuốn",
+          "confidence": 0.7126,
+          "source": "OCR",
+          "ref": "best_yes=0.00, best_no=0.00"
+        },
+        {
+          "video_id": "V0010",
+          "category": "unlabeled_noise",
+          "place_name": "quán thì không gian ba",
+          "address": "tầng cực kỳ rộng rãi và thoáng mát nhá mang cái phong cách hiện đại san",
+          "confidence": 0.4519,
+          "source": "STT",
+          "ref": "best_yes=0.00, best_no=0.00"
+        },
+        {
+          "video_id": "V0015",
+          "category": "unlabeled_noise",
+          "place_name": "quán núp hẻm chuẩn vị Quãng Ngãi",
+          "address": "1 quán núp hẻm chuẩn vị Quãng Ngãi",
+          "confidence": 0.4573,
+          "source": "CAPTION",
+          "ref": "best_yes=0.00, best_no=0.00"
+        },
+        {
+          "video_id": "V0035",
+          "category": "unlabeled_noise",
+          "place_name": "Tổ hợp ăn van",
+          "address": "13 Nguyễn Thượng Hiện",
+          "confidence": 0.8493,
+          "source": "OCR",
+          "ref": "best_yes=0.00, best_no=0.48"
+        },
+        {
+          "video_id": "V0035",
+          "category": "unlabeled_noise",
+          "place_name": "Giả cầy Cường",
+          "address": "35 Gia Người",
+          "confidence": 0.8077,
+          "source": "OCR",
+          "ref": "best_yes=0.00, best_no=0.00"
+        },
+        {
+          "video_id": "V0035",
+          "category": "unlabeled_noise",
+          "place_name": "quán từ trưa đến đến tối lun nha🫶🏻",
+          "address": "4 quán từ trưa đến đến tối lun nha🫶🏻",
+          "confidence": 0.6591,
+          "source": "CAPTION",
+          "ref": "best_yes=0.00, best_no=0.00"
+        },
+        {
+          "video_id": "V0035",
+          "category": "unlabeled_noise",
+          "place_name": "x ăn tối",
+          "address": "6 thêm hành",
+          "confidence": 0.5904,
+          "source": "OCR",
+          "ref": "best_yes=0.00, best_no=0.00"
+        },
+        {
+          "video_id": "V0035",
+          "category": "unlabeled_noise",
+          "place_name": "% ăn quà chieu",
+          "address": "2 quân bán chung nhạ",
+          "confidence": 0.5777,
+          "source": "OCR",
+          "ref": "best_yes=0.00, best_no=0.00"
+        },
+        {
+          "video_id": "V0035",
+          "category": "wrong_branch_of_gt",
+          "place_name": "Nướng Lẩu Anh Vinh",
+          "address": "9 từ Trưa",
+          "confidence": 0.4911,
+          "source": "POI",
+          "ref": "Nướng Lẩu Anh Vinh (22 Gầm Cầu ,Hà Nội) [name_sim=1.00]"
+        },
+        {
+          "video_id": "V0038",
+          "category": "wrong_branch_of_gt",
+          "place_name": "KOREAN NOODLES AND BIBIMBAP",
+          "address": "104 VỀ BIỆN MỸ",
+          "confidence": 0.7548,
+          "source": "OCR",
+          "ref": "HanSang - Korean Noodles and Bibimbap (162/6 Trần Ngọc Quế, Cần Thơ) [name_sim=0.91]"
+        },
+        {
+          "video_id": "V0047",
+          "category": "unlabeled_noise",
+          "place_name": "quán thái của hải phòng nhưng t cũng công nhận b",
+          "address": "1 quán thái của hải phòng nhưng t cũng công nhận bên",
+          "confidence": 0.5507,
+          "source": "COMMENT",
+          "ref": "best_yes=0.00, best_no=0.00"
+        },
+        {
+          "video_id": "V0049",
+          "category": "duplicate_of_gt",
+          "place_name": "Đạm dà hương vị An Giang",
+          "address": "167 DƯƠNG QUẢNG HÀM - HN",
+          "confidence": 0.8067,
+          "source": "OCR",
+          "ref": "Bún Mắm Miền Tây (21C Ngõ 167 Dương Quảng Hàm, Cầu Giấy, Hà Nội) [score=0.75]"
+        },
+        {
+          "video_id": "V0051",
+          "category": "unlabeled_noise",
+          "place_name": "Quán Ngon Local Mở Thâm Niên Lâu Năm Uy Tín",
+          "address": "24H Hà Nội Toàn Quán Ngon Local Mở Thâm Niên Lâu Năm Uy",
+          "confidence": 0.4841,
+          "source": "CAPTION",
+          "ref": "best_yes=0.00, best_no=0.00"
+        },
+        {
+          "video_id": "V0100",
+          "category": "unlabeled_noise",
+          "place_name": "PHÍ SHIP BÀNG GIÁ APP",
+          "address": "2 và 1 tâm 1971",
+          "confidence": 0.771,
+          "source": "OCR",
+          "ref": "best_yes=0.00, best_no=0.00"
+        },
+        {
+          "video_id": "V0103",
+          "category": "unlabeled_noise",
+          "place_name": "Đường 385 Tăng Nhơn Phú A Quận 9",
+          "address": "Tăng Nhơn Phú A, Quận 9, Hồ Chí Minh, Việt Nam",
+          "confidence": 0.8151,
+          "source": "POI",
+          "ref": "best_yes=0.47, best_no=0.33"
+        },
+        {
+          "video_id": "V0103",
+          "category": "unlabeled_noise",
+          "place_name": "CHÂN VỊT",
+          "address": "10 TẶNG 1",
+          "confidence": 0.7054,
+          "source": "OCR",
+          "ref": "best_yes=0.00, best_no=0.00"
+        },
+        {
+          "video_id": "V0103",
+          "category": "unlabeled_noise",
+          "place_name": "1 TRÀ HOẶC SODA",
+          "address": "1 CHÂN GÀ SỚT THÁI",
+          "confidence": 0.6937,
+          "source": "OCR",
+          "ref": "best_yes=0.00, best_no=0.00"
+        },
+        {
+          "video_id": "V0103",
+          "category": "unlabeled_noise",
+          "place_name": "quán ngon vậy luônco",
+          "address": "9 đầu hết rôi vô",
+          "confidence": 0.6452,
+          "source": "OCR",
+          "ref": "best_yes=0.00, best_no=0.00"
+        },
+        {
+          "video_id": "V0103",
+          "category": "unlabeled_noise",
+          "place_name": "quán bán đồ ăn ngon vậy luôn cả nhà ơi",
+          "address": "385 lại có quán bán đồ ăn ngon vậy luôn cả nhà ơi",
+          "confidence": 0.5967,
+          "source": "CAPTION",
+          "ref": "best_yes=0.00, best_no=0.00"
+        },
+        {
+          "video_id": "V0103",
+          "category": "unlabeled_noise",
+          "place_name": "TẶNG 1 SODA",
+          "address": "1 VỊT CAY",
+          "confidence": 0.4674,
+          "source": "OCR",
+          "ref": "best_yes=0.00, best_no=0.00"
+        },
+        {
+          "video_id": "V0103",
+          "category": "unlabeled_noise",
+          "place_name": "quán này ngôn",
+          "address": "",
+          "confidence": 0.452,
+          "source": "OCR",
+          "ref": "best_yes=0.00, best_no=0.00"
+        },
+        {
+          "video_id": "V0111",
+          "category": "unlabeled_noise",
+          "place_name": "bánh mì nuôi con tâm thần và bé cún cần nhiều người",
+          "address": "80T bán bánh mì nuôi con tâm thần và bé cún cần nhiều n",
+          "confidence": 0.6106,
+          "source": "CAPTION",
+          "ref": "best_yes=0.00, best_no=0.00"
+        },
+        {
+          "video_id": "V0140",
+          "category": "unlabeled_noise",
+          "place_name": "12 tiếng khám phá Hà Tĩnh",
+          "address": "12 tiếng khám phá Hà Tĩnh",
+          "confidence": 0.741,
+          "source": "CAPTION",
+          "ref": "best_yes=0.00, best_no=0.00"
+        },
+        {
+          "video_id": "V0141",
+          "category": "unlabeled_noise",
+          "place_name": "NEN CHA",
+          "address": "5 Huỳnh Thúc Kháng",
+          "confidence": 0.754,
+          "source": "OCR",
+          "ref": "best_yes=0.00, best_no=0.00"
+        }
+      ],
+      "fn_details": [
+        {
+          "video_id": "V0010",
+          "category": "missed_step1_extractor",
+          "place_name": "SHOO HA",
+          "address": "Nguyễn Du, Thường Tín",
+          "detail": "not in 19 uncapped candidates"
+        },
+        {
+          "video_id": "V0035",
+          "category": "missed_step1_extractor",
+          "place_name": "Hạnh - Miến Trộn",
+          "address": "61/63 Tô Hiến Thành, Hà Nội",
+          "detail": "not in 23 uncapped candidates"
+        },
+        {
+          "video_id": "V0051",
+          "category": "missed_step1_extractor",
+          "place_name": "Phở Gà Bún Than Phố Cổ",
+          "address": "236 Nhan Xuân, Thanh Xuân, Hà Nội",
+          "detail": "not in 30 uncapped candidates"
+        },
+        {
+          "video_id": "V0051",
+          "category": "rejected_step2_below_th",
+          "place_name": "Quán Kem Bơ Mẹ Mít",
+          "address": "P112-B4 Trung Tự, Đống Đa, Hà Nội",
+          "detail": "cand='Kem bơ mít' () src=OCR prob=0.3181 match=0.86"
+        },
+        {
+          "video_id": "V0095",
+          "category": "missed_step1_extractor",
+          "place_name": "Ital Food",
+          "address": "Hàng Điếu, Hoàn Kiếm, Hà Nội",
+          "detail": "not in 6 uncapped candidates"
+        },
+        {
+          "video_id": "V0103",
+          "category": "missed_step1_extractor",
+          "place_name": "Bếp Cô Vi",
+          "address": "Đường 385 (cách Lê Văn Việt ~300m), Tăng Nhơn Phú A, Quận 9, TP. Thủ Đức",
+          "detail": "not in 17 uncapped candidates"
+        },
+        {
+          "video_id": "V0127",
+          "category": "rejected_step2_below_th",
+          "place_name": "Cà Phê Ba Lù",
+          "address": "Sài Gòn",
+          "detail": "cand='Cafe Bốn Lù' () src=COMMENT prob=0.0086 match=0.70"
+        },
+        {
+          "video_id": "V0140",
+          "category": "rejected_step2_below_th",
+          "place_name": "Bánh Mướt Ram Giò Vinh Tần",
+          "address": "TP. Hà Tĩnh",
+          "detail": "cand='Bánh mướt ram giô Vinh Tần' () src=OCR prob=0.4008 match=1.00"
+        },
+        {
+          "video_id": "V0140",
+          "category": "rejected_step2_below_th",
+          "place_name": "Nhà Hàng Tuấn Thảo (Làng Vịt Thạch Tân)",
+          "address": "Thạch Tân, Hà Tĩnh",
+          "detail": "cand='NHÀ HÀNG TUẤN THẢO' () src=OCR prob=0.3844 match=0.64"
+        },
+        {
+          "video_id": "V0140",
+          "category": "rejected_step2_below_th",
+          "place_name": "Chè Dũng Cúc",
+          "address": "Chợ Hà Tĩnh",
+          "detail": "cand='Chè Dũng Cúc Chợ Hà Tĩnh' () src=OCR prob=0.3713 match=0.84"
+        },
+        {
+          "video_id": "V0140",
+          "category": "missed_step1_capped",
+          "place_name": "Nhà Hàng Tim Lam 38",
+          "address": "Biển Kỳ Xuân, Kỳ Anh, Hà Tĩnh",
+          "detail": "dropped beyond max_candidates=12 (total=36): 'Quán Tim Lam 38' () src=OCR"
+        },
+        {
+          "video_id": "V0141",
+          "category": "missed_step1_extractor",
+          "place_name": "Bánh Xèo Cô Ba",
+          "address": "248 Trưng Nữ Vương, Đà Nẵng",
+          "detail": "not in 24 uncapped candidates"
+        },
+        {
+          "video_id": "V0141",
+          "category": "rejected_step2_below_th",
+          "place_name": "Ánh - Mì Quảng Phú Chiêm",
+          "address": "45 Phạm Văn Nghị, Đà Nẵng",
+          "detail": "cand='mì quảng Phú Chiêm' () src=OCR prob=0.3134 match=0.92"
+        },
+        {
+          "video_id": "V0141",
+          "category": "missed_step1_extractor",
+          "place_name": "Chè Liên",
+          "address": "16 Đường 2/9, Đà Nẵng",
+          "detail": "not in 24 uncapped candidates"
+        }
+      ],
+      "examples": {
+        "single_target_success": [
+          {
+            "video_id": "V0007",
+            "num_gt_yes": 1,
+            "num_gt_no": 1,
+            "status": "PRIMARY_FOUND",
+            "unknown_reason": null,
+            "tp": 1,
+            "fp": 0,
+            "fn": 0,
+            "num_candidates": 12,
+            "num_candidates_uncapped": 12,
+            "gt_yes": [
+              "Chân Gà Ú Nù — 477 Minh Phụng, Phường Bình Thới, TP. HCM"
+            ],
+            "primary_targets": [
+              {
+                "place_name": "Chânga sốt Thái",
+                "address": "477 Minh Phụng, Phường Bình Thới, TP HCM",
+                "confidence": 0.8859,
+                "source_hint": "OCR",
+                "role_prediction": "PRIMARY_REVIEW_TARGET"
+              }
+            ],
+            "mentioned_only_count": 11
+          },
+          {
+            "video_id": "V0023",
+            "num_gt_yes": 1,
+            "num_gt_no": 0,
+            "status": "PRIMARY_FOUND",
+            "unknown_reason": null,
+            "tp": 1,
+            "fp": 0,
+            "fn": 0,
+            "num_candidates": 12,
+            "num_candidates_uncapped": 13,
+            "gt_yes": [
+              "Bánh Căn An Ơi — 10/115 Hồ Sen, Hải Phòng"
+            ],
+            "primary_targets": [
+              {
+                "place_name": "BÁNH CĂN ANOI",
+                "address": "19/115 HỒ SEN, HẢI PHÒNG",
+                "confidence": 0.8047,
+                "source_hint": "OCR",
+                "role_prediction": "PRIMARY_REVIEW_TARGET"
+              }
+            ],
+            "mentioned_only_count": 11
+          }
+        ],
+        "multi_target_success": [
+          {
+            "video_id": "V0051",
+            "num_gt_yes": 4,
+            "num_gt_no": 0,
+            "status": "PRIMARY_FOUND",
+            "unknown_reason": null,
+            "tp": 2,
+            "fp": 1,
+            "fn": 2,
+            "num_candidates": 12,
+            "num_candidates_uncapped": 30,
+            "gt_yes": [
+              "Phở Gà Bún Than Phố Cổ — 236 Nhan Xuân, Thanh Xuân, Hà Nội",
+              "Quán Ngan Bến Béo — 65 Phùng Hưng, Hoàn Kiếm, Hà Nội",
+              "Quán Kem Bơ Mẹ Mít — P112-B4 Trung Tự, Đống Đa, Hà Nội",
+              "Quán Ốc Thực Béo — 144 Phó Đức Chính, Ba Đình, Hà Nội"
+            ],
+            "primary_targets": [
+              {
+                "place_name": "Quán Ốc Thực Béo",
+                "address": "144 Phó Đức Chính, Ba Đình",
+                "confidence": 0.859,
+                "source_hint": "OCR",
+                "role_prediction": "PRIMARY_REVIEW_TARGET"
+              },
+              {
+                "place_name": "DEMITIN CÁC MÓN",
+                "address": "65 Phùng Hưng, Hoàn Kiếm",
+                "confidence": 0.7684,
+                "source_hint": "OCR",
+                "role_prediction": "PRIMARY_REVIEW_TARGET"
+              },
+              {
+                "place_name": "Quán Ngon Local Mở Thâm Niên Lâu Năm Uy Tín",
+                "address": "24H Hà Nội Toàn Quán Ngon Local Mở Thâm Niên Lâu Năm Uy",
+                "confidence": 0.4841,
+                "source_hint": "CAPTION",
+                "role_prediction": "PRIMARY_REVIEW_TARGET"
+              }
+            ],
+            "mentioned_only_count": 9
+          },
+          {
+            "video_id": "V0141",
+            "num_gt_yes": 9,
+            "num_gt_no": 5,
+            "status": "PRIMARY_FOUND",
+            "unknown_reason": null,
+            "tp": 6,
+            "fp": 1,
+            "fn": 3,
+            "num_candidates": 12,
+            "num_candidates_uncapped": 24,
+            "gt_yes": [
+              "Bún Mắm Heo Quay Bà Đông — 145 Huỳnh Thúc Kháng, Đà Nẵng",
+              "Gỏi Cá Trích Bùi Huỳnh Như — 376 Cù Chính Lan, Thanh Khê, Đà Nẵng",
+              "Bánh Xèo Cô Ba — 248 Trưng Nữ Vương, Đà Nẵng",
+              "Bún Bò Bà Diệu — 17 Trần Tống, Đà Nẵng",
+              "Cơm Gà Tú Tài — 62 Hải Phòng, Đà Nẵng",
+              "Ánh - Mì Quảng Phú Chiêm — 45 Phạm Văn Nghị, Đà Nẵng",
+              "Chè Liên — 16 Đường 2/9, Đà Nẵng",
+              "Sữa Đậu Dì Thảo — 271 Trưng Nữ Vương, Đà Nẵng",
+              "Nexus Garden — 50 Bạch Đằng, Đà Nẵng"
+            ],
+            "primary_targets": [
+              {
+                "place_name": "Chè Liên",
+                "address": "145 Huỳnh Thúc Kháng",
+                "confidence": 0.7592,
+                "source_hint": "OCR",
+                "role_prediction": "PRIMARY_REVIEW_TARGET"
+              },
+              {
+                "place_name": "NEN CHA",
+                "address": "5 Huỳnh Thúc Kháng",
+                "confidence": 0.754,
+                "source_hint": "OCR",
+                "role_prediction": "PRIMARY_REVIEW_TARGET"
+              },
+              {
+                "place_name": "Cơm gà Tú Tài",
+                "address": "62 Hải Phòng",
+                "confidence": 0.7496,
+                "source_hint": "OCR",
+                "role_prediction": "PRIMARY_REVIEW_TARGET"
+              },
+              {
+                "place_name": "Mực cuốn bánh tráng",
+                "address": "376 Cù Chính Lan",
+                "confidence": 0.7196,
+                "source_hint": "OCR",
+                "role_prediction": "PRIMARY_REVIEW_TARGET"
+              },
+              {
+                "place_name": "Bún bò Bà Diệu",
+                "address": "17 Trần Tống",
+                "confidence": 0.7196,
+                "source_hint": "OCR",
+                "role_prediction": "PRIMARY_REVIEW_TARGET"
+              },
+              {
+                "place_name": "garden",
+                "address": "50 Bạch Đăng",
+                "confidence": 0.6937,
+                "source_hint": "OCR",
+                "role_prediction": "PRIMARY_REVIEW_TARGET"
+              },
+              {
+                "place_name": "Sữa đậu dì Thảo",
+                "address": "271 Trưng Nữ Vương",
+                "confidence": 0.6567,
+                "source_hint": "OCR",
+                "role_prediction": "PRIMARY_REVIEW_TARGET"
+              }
+            ],
+            "mentioned_only_count": 5
+          }
+        ],
+        "unknown_success": [
+          {
+            "video_id": "V0114",
+            "num_gt_yes": 0,
+            "num_gt_no": 1,
+            "status": "UNKNOWN",
+            "unknown_reason": "below_threshold",
+            "tp": 0,
+            "fp": 0,
+            "fn": 0,
+            "num_candidates": 1,
+            "num_candidates_uncapped": 1,
+            "gt_yes": [],
+            "primary_targets": [],
+            "mentioned_only_count": 1
+          }
+        ],
+        "failures": [
+          {
+            "video_id": "V0103",
+            "num_gt_yes": 1,
+            "num_gt_no": 1,
+            "status": "PRIMARY_FOUND",
+            "unknown_reason": null,
+            "tp": 0,
+            "fp": 7,
+            "fn": 1,
+            "num_candidates": 12,
+            "num_candidates_uncapped": 17,
+            "gt_yes": [
+              "Bếp Cô Vi — Đường 385 (cách Lê Văn Việt ~300m), Tăng Nhơn Phú A, Quận 9, TP. Thủ Đức"
+            ],
+            "primary_targets": [
+              {
+                "place_name": "Đường 385 Tăng Nhơn Phú A Quận 9",
+                "address": "Tăng Nhơn Phú A, Quận 9, Hồ Chí Minh, Việt Nam",
+                "confidence": 0.8151,
+                "source_hint": "POI",
+                "role_prediction": "PRIMARY_REVIEW_TARGET"
+              },
+              {
+                "place_name": "CHÂN VỊT",
+                "address": "10 TẶNG 1",
+                "confidence": 0.7054,
+                "source_hint": "OCR",
+                "role_prediction": "PRIMARY_REVIEW_TARGET"
+              },
+              {
+                "place_name": "1 TRÀ HOẶC SODA",
+                "address": "1 CHÂN GÀ SỚT THÁI",
+                "confidence": 0.6937,
+                "source_hint": "OCR",
+                "role_prediction": "PRIMARY_REVIEW_TARGET"
+              },
+              {
+                "place_name": "quán ngon vậy luônco",
+                "address": "9 đầu hết rôi vô",
+                "confidence": 0.6452,
+                "source_hint": "OCR",
+                "role_prediction": "PRIMARY_REVIEW_TARGET"
+              },
+              {
+                "place_name": "quán bán đồ ăn ngon vậy luôn cả nhà ơi",
+                "address": "385 lại có quán bán đồ ăn ngon vậy luôn cả nhà ơi",
+                "confidence": 0.5967,
+                "source_hint": "CAPTION",
+                "role_prediction": "PRIMARY_REVIEW_TARGET"
+              },
+              {
+                "place_name": "TẶNG 1 SODA",
+                "address": "1 VỊT CAY",
+                "confidence": 0.4674,
+                "source_hint": "OCR",
+                "role_prediction": "PRIMARY_REVIEW_TARGET"
+              },
+              {
+                "place_name": "quán này ngôn",
+                "address": "",
+                "confidence": 0.452,
+                "source_hint": "OCR",
+                "role_prediction": "PRIMARY_REVIEW_TARGET"
+              }
+            ],
+            "mentioned_only_count": 5
+          },
+          {
+            "video_id": "V0035",
+            "num_gt_yes": 2,
+            "num_gt_no": 1,
+            "status": "PRIMARY_FOUND",
+            "unknown_reason": null,
+            "tp": 1,
+            "fp": 6,
+            "fn": 1,
+            "num_candidates": 12,
+            "num_candidates_uncapped": 23,
+            "gt_yes": [
+              "Hạnh - Miến Trộn — 61/63 Tô Hiến Thành, Hà Nội",
+              "Nướng Lẩu Anh Vinh — 22 Gầm Cầu ,Hà Nội"
+            ],
+            "primary_targets": [
+              {
+                "place_name": "Tổ hợp ăn van",
+                "address": "13 Nguyễn Thượng Hiện",
+                "confidence": 0.8493,
+                "source_hint": "OCR",
+                "role_prediction": "PRIMARY_REVIEW_TARGET"
+              },
+              {
+                "place_name": "Phở xào Hồng Kông",
+                "address": "22 Gầm Cầu",
+                "confidence": 0.8258,
+                "source_hint": "OCR",
+                "role_prediction": "PRIMARY_REVIEW_TARGET"
+              },
+              {
+                "place_name": "Giả cầy Cường",
+                "address": "35 Gia Người",
+                "confidence": 0.8077,
+                "source_hint": "OCR",
+                "role_prediction": "PRIMARY_REVIEW_TARGET"
+              },
+              {
+                "place_name": "quán từ trưa đến đến tối lun nha🫶🏻",
+                "address": "4 quán từ trưa đến đến tối lun nha🫶🏻",
+                "confidence": 0.6591,
+                "source_hint": "CAPTION",
+                "role_prediction": "PRIMARY_REVIEW_TARGET"
+              },
+              {
+                "place_name": "x ăn tối",
+                "address": "6 thêm hành",
+                "confidence": 0.5904,
+                "source_hint": "OCR",
+                "role_prediction": "PRIMARY_REVIEW_TARGET"
+              },
+              {
+                "place_name": "% ăn quà chieu",
+                "address": "2 quân bán chung nhạ",
+                "confidence": 0.5777,
+                "source_hint": "OCR",
+                "role_prediction": "PRIMARY_REVIEW_TARGET"
+              },
+              {
+                "place_name": "Nướng Lẩu Anh Vinh",
+                "address": "9 từ Trưa",
+                "confidence": 0.4911,
+                "source_hint": "POI",
+                "role_prediction": "PRIMARY_REVIEW_TARGET"
+              }
+            ],
+            "mentioned_only_count": 5
+          },
+          {
+            "video_id": "V0140",
+            "num_gt_yes": 6,
+            "num_gt_no": 4,
+            "status": "PRIMARY_FOUND",
+            "unknown_reason": null,
+            "tp": 2,
+            "fp": 1,
+            "fn": 4,
+            "num_candidates": 12,
+            "num_candidates_uncapped": 36,
+            "gt_yes": [
+              "Bánh Mướt Ram Giò Vinh Tần — TP. Hà Tĩnh",
+              "Bánh Mì Thắng — Ngõ 15 Nguyễn Huy Tự, TP. Hà Tĩnh",
+              "Nhà Hàng Tuấn Thảo (Làng Vịt Thạch Tân) — Thạch Tân, Hà Tĩnh",
+              "Chè Dũng Cúc — Chợ Hà Tĩnh",
+              "Nhà Hàng Tim Lam 38 — Biển Kỳ Xuân, Kỳ Anh, Hà Tĩnh",
+              "Quán Mai Trang — 127 Trường Chinh, TP. Vinh"
+            ],
+            "primary_targets": [
+              {
+                "place_name": "Bán chiều tội",
+                "address": "127 Trường Chính, Vinh",
+                "confidence": 0.88,
+                "source_hint": "OCR",
+                "role_prediction": "PRIMARY_REVIEW_TARGET"
+              },
+              {
+                "place_name": "12 tiếng khám phá Hà Tĩnh",
+                "address": "12 tiếng khám phá Hà Tĩnh",
+                "confidence": 0.741,
+                "source_hint": "CAPTION",
+                "role_prediction": "PRIMARY_REVIEW_TARGET"
+              },
+              {
+                "place_name": "ngõ 15 Nguyễn Huy Tự",
+                "address": "ngõ 15 Nguyễn Huy Tự",
+                "confidence": 0.7228,
+                "source_hint": "OCR",
+                "role_prediction": "PRIMARY_REVIEW_TARGET"
+              }
+            ],
+            "mentioned_only_count": 9
+          },
+          {
+            "video_id": "V0141",
+            "num_gt_yes": 9,
+            "num_gt_no": 5,
+            "status": "PRIMARY_FOUND",
+            "unknown_reason": null,
+            "tp": 6,
+            "fp": 1,
+            "fn": 3,
+            "num_candidates": 12,
+            "num_candidates_uncapped": 24,
+            "gt_yes": [
+              "Bún Mắm Heo Quay Bà Đông — 145 Huỳnh Thúc Kháng, Đà Nẵng",
+              "Gỏi Cá Trích Bùi Huỳnh Như — 376 Cù Chính Lan, Thanh Khê, Đà Nẵng",
+              "Bánh Xèo Cô Ba — 248 Trưng Nữ Vương, Đà Nẵng",
+              "Bún Bò Bà Diệu — 17 Trần Tống, Đà Nẵng",
+              "Cơm Gà Tú Tài — 62 Hải Phòng, Đà Nẵng",
+              "Ánh - Mì Quảng Phú Chiêm — 45 Phạm Văn Nghị, Đà Nẵng",
+              "Chè Liên — 16 Đường 2/9, Đà Nẵng",
+              "Sữa Đậu Dì Thảo — 271 Trưng Nữ Vương, Đà Nẵng",
+              "Nexus Garden — 50 Bạch Đằng, Đà Nẵng"
+            ],
+            "primary_targets": [
+              {
+                "place_name": "Chè Liên",
+                "address": "145 Huỳnh Thúc Kháng",
+                "confidence": 0.7592,
+                "source_hint": "OCR",
+                "role_prediction": "PRIMARY_REVIEW_TARGET"
+              },
+              {
+                "place_name": "NEN CHA",
+                "address": "5 Huỳnh Thúc Kháng",
+                "confidence": 0.754,
+                "source_hint": "OCR",
+                "role_prediction": "PRIMARY_REVIEW_TARGET"
+              },
+              {
+                "place_name": "Cơm gà Tú Tài",
+                "address": "62 Hải Phòng",
+                "confidence": 0.7496,
+                "source_hint": "OCR",
+                "role_prediction": "PRIMARY_REVIEW_TARGET"
+              },
+              {
+                "place_name": "Mực cuốn bánh tráng",
+                "address": "376 Cù Chính Lan",
+                "confidence": 0.7196,
+                "source_hint": "OCR",
+                "role_prediction": "PRIMARY_REVIEW_TARGET"
+              },
+              {
+                "place_name": "Bún bò Bà Diệu",
+                "address": "17 Trần Tống",
+                "confidence": 0.7196,
+                "source_hint": "OCR",
+                "role_prediction": "PRIMARY_REVIEW_TARGET"
+              },
+              {
+                "place_name": "garden",
+                "address": "50 Bạch Đăng",
+                "confidence": 0.6937,
+                "source_hint": "OCR",
+                "role_prediction": "PRIMARY_REVIEW_TARGET"
+              },
+              {
+                "place_name": "Sữa đậu dì Thảo",
+                "address": "271 Trưng Nữ Vương",
+                "confidence": 0.6567,
+                "source_hint": "OCR",
+                "role_prediction": "PRIMARY_REVIEW_TARGET"
+              }
+            ],
+            "mentioned_only_count": 5
+          }
+        ]
+      }
+    },
+    "test": {
+      "split": "test",
+      "num_videos": 28,
+      "total_gt_yes": 41,
+      "total_candidates_capped": 271,
+      "total_predicted_targets": 55,
+      "videos_hitting_cap": 15,
+      "max_candidates": 12,
+      "match_threshold": 0.5,
+      "step1_recall_capped": 0.878,
+      "step1_hits_capped": 36,
+      "step1_recall_uncapped": 0.878,
+      "step1_hits_uncapped": 36,
+      "strict_1to1": {
+        "tp": 30,
+        "fp": 25,
+        "fn": 11,
+        "precision": 0.5455,
+        "recall": 0.7317,
+        "f1": 0.625
+      },
+      "target_video_hit_any": {
+        "hit": 20,
+        "total": 26,
+        "rate": 0.7692
+      },
+      "unknown_analysis": {
+        "true_unknown_correct": 2,
+        "true_unknown_total": 2,
+        "true_unknown_reasons": {
+          "no_candidates": 1,
+          "below_threshold": 1
+        },
+        "target_false_rejected_count": 5,
+        "target_false_rejected": [
+          {
+            "video_id": "V0022",
+            "reason": "below_threshold",
+            "num_candidates": 12,
+            "max_prob": 0.3113,
+            "gt_targets": [
+              "Bò Bía A Sển (Dưới cầu Quang Trung, Cần Thơ)",
+              "Bánh Mì Ba Cô (Đường Nam Kỳ Khởi Nghĩa, Cần Thơ)",
+              "Nem Nướng / Bò Lá Lốt Cái Răng (Cái Răng, Cần Thơ)"
+            ]
+          },
+          {
+            "video_id": "V0056",
+            "reason": "below_threshold",
+            "num_candidates": 3,
+            "max_prob": 0.0557,
+            "gt_targets": [
+              "Bánh Canh Hương - Bánh Canh Chả Cua Rời (393 Phạm Văn Đồng, Huế)"
+            ]
+          },
+          {
+            "video_id": "V0076",
+            "reason": "below_threshold",
+            "num_candidates": 6,
+            "max_prob": 0.2641,
+            "gt_targets": [
+              "Khánh Linh Vịt Giòn Da Bắc Kinh (81 Phùng Hưng, Hà Đông, Hà Nội)"
+            ]
+          },
+          {
+            "video_id": "V0122",
+            "reason": "below_threshold",
+            "num_candidates": 1,
+            "max_prob": 0.2172,
+            "gt_targets": [
+              "Bánh Xèo Thảo Vy (Sài Gòn)"
+            ]
+          },
+          {
+            "video_id": "V0131",
+            "reason": "below_threshold",
+            "num_candidates": 5,
+            "max_prob": 0.2582,
+            "gt_targets": [
+              "Lẩu Bò Kho Campuchia Chú Hai (Sài Gòn)"
+            ]
+          }
+        ]
+      },
+      "fp_category_counts": {
+        "duplicate_of_gt": 4,
+        "unlabeled_noise": 15,
+        "known_distractor_no": 5,
+        "wrong_branch_of_gt": 1
+      },
+      "fn_category_counts": {
+        "missed_step1_extractor": 5,
+        "rejected_step2_below_th": 6
+      },
+      "merge_collision_count": 4,
+      "merge_collisions": [
+        {
+          "video_id": "V0061",
+          "candidate": "Mỹ thái chua cay | 106 Trần Nhật Duật",
+          "source": "OCR",
+          "matched_gts": [
+            {
+              "gt": "Mỳ Thái Chua Cay | 106 Trần Nhật Duật, Hoàn Kiếm, Hà Nội",
+              "score": 1.0,
+              "via": "address"
+            },
+            {
+              "gt": "Bánh Mì Dân Tổ | Ngã ba Cao Thắng & Trần Nhật Duật, Hoàn Kiếm, Hà Nội",
+              "score": 0.5882,
+              "via": "address"
+            }
+          ]
+        },
+        {
+          "video_id": "V0065",
+          "candidate": "Ốc Chị Luốc | 426 Võ Thị Sáu, Nha Trang",
+          "source": "OCR",
+          "matched_gts": [
+            {
+              "gt": "Ốc Kim Anh | 96 Trần Phú, Nha Trang",
+              "score": 0.6809,
+              "via": "address"
+            },
+            {
+              "gt": "Ốc Chị Luốc | 426 Võ Thị Sáu, Nha Trang",
+              "score": 1.0,
+              "via": "address"
+            },
+            {
+              "gt": "Bánh Căn Thủy | 34 Tống Văn Quang, Nha Trang",
+              "score": 0.6038,
+              "via": "address"
+            }
+          ]
+        },
+        {
+          "video_id": "V0065",
+          "candidate": "bánh căn chị Thuỷ | 34 Tống Văn Quang, Nha Trang",
+          "source": "OCR",
+          "matched_gts": [
+            {
+              "gt": "Ốc Kim Anh | 96 Trần Phú, Nha Trang",
+              "score": 0.68,
+              "via": "address"
+            },
+            {
+              "gt": "Ốc Chị Luốc | 426 Võ Thị Sáu, Nha Trang",
+              "score": 0.6415,
+              "via": "address"
+            },
+            {
+              "gt": "Bánh Căn Thủy | 34 Tống Văn Quang, Nha Trang",
+              "score": 1.0,
+              "via": "address"
+            }
+          ]
+        },
+        {
+          "video_id": "V0065",
+          "candidate": "Ốc và Bánh căn ở Nha Trang | ",
+          "source": "CAPTION",
+          "matched_gts": [
+            {
+              "gt": "Ốc Kim Anh | 96 Trần Phú, Nha Trang",
+              "score": 0.5833,
+              "via": "address"
+            },
+            {
+              "gt": "Ốc Chị Luốc | 426 Võ Thị Sáu, Nha Trang",
+              "score": 0.5098,
+              "via": "address"
+            },
+            {
+              "gt": "Bánh Căn Thủy | 34 Tống Văn Quang, Nha Trang",
+              "score": 0.6296,
+              "via": "address"
+            }
+          ]
+        }
+      ],
+      "fp_details": [
+        {
+          "video_id": "V0029",
+          "category": "duplicate_of_gt",
+          "place_name": "MÌ VIT TIÊM HOÀNH THỊ",
+          "address": "1310 TRẦN HƯNG ĐẠO, AMPHÒNG",
+          "confidence": 0.8602,
+          "source": "OCR",
+          "ref": "Hồng Ký Mì Gia (131D Trần Hưng Đạo, Ninh Kiều, Cần Thơ) [score=0.94]"
+        },
+        {
+          "video_id": "V0029",
+          "category": "unlabeled_noise",
+          "place_name": "Z chinhánh ở Sài Gòn",
+          "address": "4/17A Quốc lộ 1A Xã Tân Kiên, NP. HCM",
+          "confidence": 0.819,
+          "source": "OCR",
+          "ref": "best_yes=0.00, best_no=0.00"
+        },
+        {
+          "video_id": "V0029",
+          "category": "unlabeled_noise",
+          "place_name": "2 Đường số 4 Phương An Lac/TPNHCM",
+          "address": "2 Đường số 4 Phường An Lạc, TP. HCM",
+          "confidence": 0.8166,
+          "source": "OCR",
+          "ref": "best_yes=0.00, best_no=0.00"
+        },
+        {
+          "video_id": "V0029",
+          "category": "unlabeled_noise",
+          "place_name": "6A Trần Quý Khoách Phương Tân Định, TP",
+          "address": "16A Trần Quý Khoách Phương Tân Định, TP.HCM",
+          "confidence": 0.7926,
+          "source": "OCR",
+          "ref": "best_yes=0.00, best_no=0.00"
+        },
+        {
+          "video_id": "V0029",
+          "category": "unlabeled_noise",
+          "place_name": "86B Song Hành Phương Bình Trung, TP.HCM",
+          "address": "86B Song Hành Phường Bình Trưng, TP. HCM",
+          "confidence": 0.7858,
+          "source": "OCR",
+          "ref": "best_yes=0.00, best_no=0.36"
+        },
+        {
+          "video_id": "V0029",
+          "category": "known_distractor_no",
+          "place_name": "3 Âu Cơ, Phường Hoa Bình, TR HCM",
+          "address": "3 Âu Cơ, Phường Hoa Bình, TR HCM",
+          "confidence": 0.7661,
+          "source": "OCR",
+          "ref": "[OTHER] Hồng Ký Mì Gia (Các chi nhánh TP.HCM) (TP. HCM (Âu Cơ, Hoàng Diệu, Song Hành...)) [score=0.57]"
+        },
+        {
+          "video_id": "V0029",
+          "category": "unlabeled_noise",
+          "place_name": "CN 6: 2ATHoàng Diệu, Phương Cầu Kiệu, TP.HCM",
+          "address": "612A Hoàng Diệu, Phương Cầu Kiệu, TP. HCM",
+          "confidence": 0.7428,
+          "source": "OCR",
+          "ref": "best_yes=0.00, best_no=0.49"
+        },
+        {
+          "video_id": "V0029",
+          "category": "unlabeled_noise",
+          "place_name": "tiệm mì ngon và nhiều món kiểu Hoa hấp dẫn tại C",
+          "address": "1 tiệm mì ngon và nhiều món kiểu Hoa hấp dẫn tại Cần",
+          "confidence": 0.5439,
+          "source": "CAPTION",
+          "ref": "best_yes=0.08, best_no=0.13"
+        },
+        {
+          "video_id": "V0032",
+          "category": "unlabeled_noise",
+          "place_name": "quán này ngon nha 1 9 1",
+          "address": "10 vs Bún đậu Hà Nội",
+          "confidence": 0.6175,
+          "source": "COMMENT",
+          "ref": "best_yes=0.00, best_no=0.00"
+        },
+        {
+          "video_id": "V0032",
+          "category": "unlabeled_noise",
+          "place_name": "[Nem Rán",
+          "address": "4 Dối Rán% Chà Cốm",
+          "confidence": 0.5934,
+          "source": "OCR",
+          "ref": "best_yes=0.00, best_no=0.00"
+        },
+        {
+          "video_id": "V0039",
+          "category": "unlabeled_noise",
+          "place_name": "CHI NHÁNK5",
+          "address": "116 LÊ VĂN SÝ",
+          "confidence": 0.7558,
+          "source": "OCR",
+          "ref": "best_yes=0.00, best_no=0.00"
+        },
+        {
+          "video_id": "V0039",
+          "category": "unlabeled_noise",
+          "place_name": "CHI NHÁNH 3",
+          "address": "420 NGUYỄN TRI PHƯƠNG",
+          "confidence": 0.7547,
+          "source": "OCR",
+          "ref": "best_yes=0.00, best_no=0.00"
+        },
+        {
+          "video_id": "V0039",
+          "category": "unlabeled_noise",
+          "place_name": "11/4 NGUYỄN THỊ MINH KHA",
+          "address": "11/4 NGUYỄN THỊ MINH KHA",
+          "confidence": 0.7142,
+          "source": "OCR",
+          "ref": "best_yes=0.00, best_no=0.00"
+        },
+        {
+          "video_id": "V0039",
+          "category": "unlabeled_noise",
+          "place_name": "cổng số bảy nhà và đặc biệt một món này rất là món thử khi tay tâm khăn gi",
+          "address": "cổng số bảy nhà và đặc biệt một món này rất là món thử khi tay tâm khăn gi",
+          "confidence": 0.5265,
+          "source": "STT",
+          "ref": "best_yes=0.41, best_no=0.00"
+        },
+        {
+          "video_id": "V0044",
+          "category": "known_distractor_no",
+          "place_name": "Bepomiền",
+          "address": "116 Trung Kính",
+          "confidence": 0.6842,
+          "source": "OCR",
+          "ref": "[OTHER] Bếp 3 Miền (CS1 Trung Kính) (116 Trung Kính, Hà Nội) [score=1.00]"
+        },
+        {
+          "video_id": "V0044",
+          "category": "unlabeled_noise",
+          "place_name": "3 miền - miền nào cũng ngonn📍bếp 3 miền - 9 đào duy a",
+          "address": "3 miền - miền nào cũng ngonn📍bếp 3 miền - 9 đào duy a",
+          "confidence": 0.6713,
+          "source": "CAPTION",
+          "ref": "best_yes=0.00, best_no=0.00"
+        },
+        {
+          "video_id": "V0046",
+          "category": "unlabeled_noise",
+          "place_name": "quán này ở Gò Vấp 🌿😋 Cuốn",
+          "address": "3 miền, topping đa dạng, rau & nước chấm ăn",
+          "confidence": 0.7214,
+          "source": "CAPTION",
+          "ref": "best_yes=0.14, best_no=0.00"
+        },
+        {
+          "video_id": "V0065",
+          "category": "wrong_branch_of_gt",
+          "place_name": "QUẢN ỐC",
+          "address": "430 VŨ THỊ SÁU",
+          "confidence": 0.8006,
+          "source": "OCR",
+          "ref": "Ốc Chị Luốc (426 Võ Thị Sáu, Nha Trang) [name_sim=0.67]"
+        },
+        {
+          "video_id": "V0065",
+          "category": "duplicate_of_gt",
+          "place_name": "ANHCAN",
+          "address": "34 TỔNG VĂN",
+          "confidence": 0.6434,
+          "source": "OCR",
+          "ref": "Bánh Căn Thủy (34 Tống Văn Quang, Nha Trang) [score=0.79]"
+        },
+        {
+          "video_id": "V0066",
+          "category": "unlabeled_noise",
+          "place_name": "Nhà Hàng Việt Bán Món Ăn Sáng Tạo Đỉnh Chóp Thâm Niê",
+          "address": "1 Nhà Hàng Việt Bán Món Ăn Sáng Tạo Đỉnh Chóp Thâm Ni",
+          "confidence": 0.6382,
+          "source": "CAPTION",
+          "ref": "best_yes=0.00, best_no=0.00"
+        },
+        {
+          "video_id": "V0071",
+          "category": "duplicate_of_gt",
+          "place_name": "Thanh Vi",
+          "address": "20 ngouNghĩa Tân",
+          "confidence": 0.7895,
+          "source": "OCR",
+          "ref": "Bánh Tráng Cuốn Thịt Heo Thanh Vị (Số 8 B20 Ngõ 1 Nghĩa Tân, Cầu Giấy, Hà Nội) [score=0.75]"
+        },
+        {
+          "video_id": "V0071",
+          "category": "duplicate_of_gt",
+          "place_name": "Nghia Tan",
+          "address": "",
+          "confidence": 0.4786,
+          "source": "POI",
+          "ref": "Bánh Tráng Cuốn Thịt Heo Thanh Vị (Số 8 B20 Ngõ 1 Nghĩa Tân, Cầu Giấy, Hà Nội) [score=0.55]"
+        },
+        {
+          "video_id": "V0075",
+          "category": "known_distractor_no",
+          "place_name": "được tặng nè",
+          "address": "1 Bò lá giang",
+          "confidence": 0.6092,
+          "source": "OCR",
+          "ref": "[OTHER] Cổng chào Soài Chek (Tri Tôn, An Giang) [score=0.67]"
+        },
+        {
+          "video_id": "V0086",
+          "category": "known_distractor_no",
+          "place_name": "BÒ NƯỚNG THAN HOA",
+          "address": "73 TRẦN THÁI TÔNG",
+          "confidence": 0.7992,
+          "source": "OCR",
+          "ref": "[OTHER] Trạm Nướng (Trạm 1 & Trạm 3) (62 Trần Thái Tông & 10 Đại La, Hà Nội) [score=0.65]"
+        },
+        {
+          "video_id": "V0086",
+          "category": "known_distractor_no",
+          "place_name": "10 Đại La",
+          "address": "10 Đại La",
+          "confidence": 0.6823,
+          "source": "OCR",
+          "ref": "[OTHER] Trạm Nướng (Trạm 1 & Trạm 3) (62 Trần Thái Tông & 10 Đại La, Hà Nội) [score=0.60]"
+        }
+      ],
+      "fn_details": [
+        {
+          "video_id": "V0022",
+          "category": "missed_step1_extractor",
+          "place_name": "Bò Bía A Sển",
+          "address": "Dưới cầu Quang Trung, Cần Thơ",
+          "detail": "not in 12 uncapped candidates"
+        },
+        {
+          "video_id": "V0022",
+          "category": "rejected_step2_below_th",
+          "place_name": "Bánh Mì Ba Cô",
+          "address": "Đường Nam Kỳ Khởi Nghĩa, Cần Thơ",
+          "detail": "cand='bánh mỳ ba cô là món nghe đường nam kỳ khỏi nghĩa c' () src=STT prob=0.2930 match=0.62"
+        },
+        {
+          "video_id": "V0022",
+          "category": "rejected_step2_below_th",
+          "place_name": "Nem Nướng / Bò Lá Lốt Cái Răng",
+          "address": "Cái Răng, Cần Thơ",
+          "detail": "cand='Nem nướng bò lá lốt nó dở😳' () src=COMMENT prob=0.3113 match=0.75"
+        },
+        {
+          "video_id": "V0039",
+          "category": "missed_step1_extractor",
+          "place_name": "TEM Restaurant",
+          "address": "2C Hồ Xuân Hương, Xuân Hòa, TP. HCM",
+          "detail": "not in 14 uncapped candidates"
+        },
+        {
+          "video_id": "V0056",
+          "category": "missed_step1_extractor",
+          "place_name": "Bánh Canh Hương - Bánh Canh Chả Cua Rời",
+          "address": "393 Phạm Văn Đồng, Huế",
+          "detail": "not in 3 uncapped candidates"
+        },
+        {
+          "video_id": "V0076",
+          "category": "rejected_step2_below_th",
+          "place_name": "Khánh Linh Vịt Giòn Da Bắc Kinh",
+          "address": "81 Phùng Hưng, Hà Đông, Hà Nội",
+          "detail": "cand='vịt giòn da Bắc Kinh' () src=CAPTION prob=0.2641 match=0.88"
+        },
+        {
+          "video_id": "V0086",
+          "category": "missed_step1_extractor",
+          "place_name": "Trạm Nướng (Trạm 2)",
+          "address": "71-73 Trần Thái Tông, Cầu Giấy, Hà Nội",
+          "detail": "not in 8 uncapped candidates"
+        },
+        {
+          "video_id": "V0122",
+          "category": "rejected_step2_below_th",
+          "place_name": "Bánh Xèo Thảo Vy",
+          "address": "Sài Gòn",
+          "detail": "cand='bánh xèo vàng ruộm' () src=CAPTION prob=0.2172 match=0.50"
+        },
+        {
+          "video_id": "V0131",
+          "category": "rejected_step2_below_th",
+          "place_name": "Lẩu Bò Kho Campuchia Chú Hai",
+          "address": "Sài Gòn",
+          "detail": "cand='Quán Lẩu Bò Kho Campuchia bình dân giữa lòng Saigon' () src=CAPTION prob=0.2582 match=0.65"
+        },
+        {
+          "video_id": "V0137",
+          "category": "rejected_step2_below_th",
+          "place_name": "Hủ Tiếu Sườn Sụn Chị Mén",
+          "address": "648/28 CMT8, Quận 3, TP. HCM",
+          "detail": "cand='hủ tiếu sườn sụn chị miến tê tao công nhận là bả bá' () src=STT prob=0.3073 match=0.66"
+        },
+        {
+          "video_id": "V0137",
+          "category": "missed_step1_extractor",
+          "place_name": "Trứng Cút Nướng Hồng Đào",
+          "address": "Nguyễn Chí Thanh, TP. HCM",
+          "detail": "not in 22 uncapped candidates"
+        }
+      ],
+      "examples": {
+        "single_target_success": [
+          {
+            "video_id": "V0004",
+            "num_gt_yes": 1,
+            "num_gt_no": 0,
+            "status": "PRIMARY_FOUND",
+            "unknown_reason": null,
+            "tp": 1,
+            "fp": 0,
+            "fn": 0,
+            "num_candidates": 12,
+            "num_candidates_uncapped": 29,
+            "gt_yes": [
+              "Quán Ốc Bụi — 42C Xóm Đất, Phường Bình Thới, TP. HCM"
+            ],
+            "primary_targets": [
+              {
+                "place_name": "Ốc Bụi",
+                "address": "42C Xóm Đất, Phường Bình Thới, Tp. HCM",
+                "confidence": 0.7691,
+                "source_hint": "CAPTION",
+                "role_prediction": "PRIMARY_REVIEW_TARGET"
+              }
+            ],
+            "mentioned_only_count": 11
+          },
+          {
+            "video_id": "V0012",
+            "num_gt_yes": 1,
+            "num_gt_no": 0,
+            "status": "PRIMARY_FOUND",
+            "unknown_reason": null,
+            "tp": 1,
+            "fp": 0,
+            "fn": 0,
+            "num_candidates": 11,
+            "num_candidates_uncapped": 11,
+            "gt_yes": [
+              "Sườn Mười — Tầng 4, Vincom Phạm Ngọc Thạch"
+            ],
+            "primary_targets": [
+              {
+                "place_name": "Sườn Mười",
+                "address": "Tầng 4, Vincom Phạm Ngọc Thạch",
+                "confidence": 0.8361,
+                "source_hint": "OCR",
+                "role_prediction": "PRIMARY_REVIEW_TARGET"
+              }
+            ],
+            "mentioned_only_count": 10
+          }
+        ],
+        "multi_target_success": [
+          {
+            "video_id": "V0061",
+            "num_gt_yes": 6,
+            "num_gt_no": 1,
+            "status": "PRIMARY_FOUND",
+            "unknown_reason": null,
+            "tp": 6,
+            "fp": 0,
+            "fn": 0,
+            "num_candidates": 12,
+            "num_candidates_uncapped": 13,
+            "gt_yes": [
+              "Mỳ Thái Chua Cay — 106 Trần Nhật Duật, Hoàn Kiếm, Hà Nội",
+              "Kem Trứng Bà Khanh — 55B Hai Bà Trưng, Hoàn Kiếm, Hà Nội",
+              "Bánh Tráng Cuốn Thịt Heo — 33 Phan Chu Trinh, Hoàn Kiếm, Hà Nội",
+              "Bánh Mì Dân Tổ — Ngã ba Cao Thắng & Trần Nhật Duật, Hoàn Kiếm, Hà Nội",
+              "Bún Mắm — 42 Lý Thường Kiệt, Hoàn Kiếm, Hà Nội",
+              "Lẩu Cá Tầm — 41 Nguyễn Siêu, Hoàn Kiếm, Hà Nội"
+            ],
+            "primary_targets": [
+              {
+                "place_name": "Bánh mì dân tổ",
+                "address": "Ngã ba cao tháng 8",
+                "confidence": 0.87,
+                "source_hint": "OCR",
+                "role_prediction": "PRIMARY_REVIEW_TARGET"
+              },
+              {
+                "place_name": "Bánh tráng cuốn thịt heo",
+                "address": "33 Phan Chu Trinh",
+                "confidence": 0.869,
+                "source_hint": "OCR",
+                "role_prediction": "PRIMARY_REVIEW_TARGET"
+              },
+              {
+                "place_name": "Mỹ thái chua cay",
+                "address": "106 Trần Nhật Duật",
+                "confidence": 0.8653,
+                "source_hint": "OCR",
+                "role_prediction": "PRIMARY_REVIEW_TARGET"
+              },
+              {
+                "place_name": "2. Kem trứng bà Khanh",
+                "address": "55B Hai Bà Trưng",
+                "confidence": 0.8119,
+                "source_hint": "OCR",
+                "role_prediction": "PRIMARY_REVIEW_TARGET"
+              },
+              {
+                "place_name": "5. Bún mắm",
+                "address": "2 Lý Thường Kiệt",
+                "confidence": 0.5607,
+                "source_hint": "OCR",
+                "role_prediction": "PRIMARY_REVIEW_TARGET"
+              },
+              {
+                "place_name": "lẩu cá",
+                "address": "tầng bốn mươi mốt nguyễn siêu",
+                "confidence": 0.5037,
+                "source_hint": "OCR",
+                "role_prediction": "PRIMARY_REVIEW_TARGET"
+              }
+            ],
+            "mentioned_only_count": 6
+          }
+        ],
+        "unknown_success": [
+          {
+            "video_id": "V0116",
+            "num_gt_yes": 0,
+            "num_gt_no": 1,
+            "status": "UNKNOWN",
+            "unknown_reason": "no_candidates",
+            "tp": 0,
+            "fp": 0,
+            "fn": 0,
+            "num_candidates": 0,
+            "num_candidates_uncapped": 0,
+            "gt_yes": [],
+            "primary_targets": [],
+            "mentioned_only_count": 0
+          },
+          {
+            "video_id": "V0128",
+            "num_gt_yes": 0,
+            "num_gt_no": 1,
+            "status": "UNKNOWN",
+            "unknown_reason": "below_threshold",
+            "tp": 0,
+            "fp": 0,
+            "fn": 0,
+            "num_candidates": 2,
+            "num_candidates_uncapped": 2,
+            "gt_yes": [],
+            "primary_targets": [],
+            "mentioned_only_count": 2
+          }
+        ],
+        "failures": [
+          {
+            "video_id": "V0029",
+            "num_gt_yes": 1,
+            "num_gt_no": 1,
+            "status": "PRIMARY_FOUND",
+            "unknown_reason": null,
+            "tp": 1,
+            "fp": 8,
+            "fn": 0,
+            "num_candidates": 12,
+            "num_candidates_uncapped": 20,
+            "gt_yes": [
+              "Hồng Ký Mì Gia — 131D Trần Hưng Đạo, Ninh Kiều, Cần Thơ"
+            ],
+            "primary_targets": [
+              {
+                "place_name": "HỒNG KỲ MÌ GIA",
+                "address": "131 Trần Hưng Đạo",
+                "confidence": 0.907,
+                "source_hint": "OCR",
+                "role_prediction": "PRIMARY_REVIEW_TARGET"
+              },
+              {
+                "place_name": "MÌ VIT TIÊM HOÀNH THỊ",
+                "address": "1310 TRẦN HƯNG ĐẠO, AMPHÒNG",
+                "confidence": 0.8602,
+                "source_hint": "OCR",
+                "role_prediction": "PRIMARY_REVIEW_TARGET"
+              },
+              {
+                "place_name": "Z chinhánh ở Sài Gòn",
+                "address": "4/17A Quốc lộ 1A Xã Tân Kiên, NP. HCM",
+                "confidence": 0.819,
+                "source_hint": "OCR",
+                "role_prediction": "PRIMARY_REVIEW_TARGET"
+              },
+              {
+                "place_name": "2 Đường số 4 Phương An Lac/TPNHCM",
+                "address": "2 Đường số 4 Phường An Lạc, TP. HCM",
+                "confidence": 0.8166,
+                "source_hint": "OCR",
+                "role_prediction": "PRIMARY_REVIEW_TARGET"
+              },
+              {
+                "place_name": "6A Trần Quý Khoách Phương Tân Định, TP",
+                "address": "16A Trần Quý Khoách Phương Tân Định, TP.HCM",
+                "confidence": 0.7926,
+                "source_hint": "OCR",
+                "role_prediction": "PRIMARY_REVIEW_TARGET"
+              },
+              {
+                "place_name": "86B Song Hành Phương Bình Trung, TP.HCM",
+                "address": "86B Song Hành Phường Bình Trưng, TP. HCM",
+                "confidence": 0.7858,
+                "source_hint": "OCR",
+                "role_prediction": "PRIMARY_REVIEW_TARGET"
+              },
+              {
+                "place_name": "3 Âu Cơ, Phường Hoa Bình, TR HCM",
+                "address": "3 Âu Cơ, Phường Hoa Bình, TR HCM",
+                "confidence": 0.7661,
+                "source_hint": "OCR",
+                "role_prediction": "PRIMARY_REVIEW_TARGET"
+              },
+              {
+                "place_name": "CN 6: 2ATHoàng Diệu, Phương Cầu Kiệu, TP.HCM",
+                "address": "612A Hoàng Diệu, Phương Cầu Kiệu, TP. HCM",
+                "confidence": 0.7428,
+                "source_hint": "OCR",
+                "role_prediction": "PRIMARY_REVIEW_TARGET"
+              },
+              {
+                "place_name": "tiệm mì ngon và nhiều món kiểu Hoa hấp dẫn tại C",
+                "address": "1 tiệm mì ngon và nhiều món kiểu Hoa hấp dẫn tại Cần",
+                "confidence": 0.5439,
+                "source_hint": "CAPTION",
+                "role_prediction": "PRIMARY_REVIEW_TARGET"
+              }
+            ],
+            "mentioned_only_count": 3
+          },
+          {
+            "video_id": "V0039",
+            "num_gt_yes": 2,
+            "num_gt_no": 1,
+            "status": "PRIMARY_FOUND",
+            "unknown_reason": null,
+            "tp": 1,
+            "fp": 4,
+            "fn": 1,
+            "num_candidates": 12,
+            "num_candidates_uncapped": 14,
+            "gt_yes": [
+              "TEM Restaurant — 2C Hồ Xuân Hương, Xuân Hòa, TP. HCM",
+              "Bánh Canh Cua - Bành Bèo Huế — Cổng số 7, Chợ Bến Thành, TP. HCM"
+            ],
+            "primary_targets": [
+              {
+                "place_name": "CHI NHÁNK5",
+                "address": "116 LÊ VĂN SÝ",
+                "confidence": 0.7558,
+                "source_hint": "OCR",
+                "role_prediction": "PRIMARY_REVIEW_TARGET"
+              },
+              {
+                "place_name": "CHI NHÁNH 3",
+                "address": "420 NGUYỄN TRI PHƯƠNG",
+                "confidence": 0.7547,
+                "source_hint": "OCR",
+                "role_prediction": "PRIMARY_REVIEW_TARGET"
+              },
+              {
+                "place_name": "11/4 NGUYỄN THỊ MINH KHA",
+                "address": "11/4 NGUYỄN THỊ MINH KHA",
+                "confidence": 0.7142,
+                "source_hint": "OCR",
+                "role_prediction": "PRIMARY_REVIEW_TARGET"
+              },
+              {
+                "place_name": "Bánhbeohuế",
+                "address": "Cổng số 7, Chg Bến Thành",
+                "confidence": 0.6121,
+                "source_hint": "OCR",
+                "role_prediction": "PRIMARY_REVIEW_TARGET"
+              },
+              {
+                "place_name": "cổng số bảy nhà và đặc biệt một món này rất là món thử khi tay tâm khăn gi",
+                "address": "cổng số bảy nhà và đặc biệt một món này rất là món thử khi tay tâm khăn gi",
+                "confidence": 0.5265,
+                "source_hint": "STT",
+                "role_prediction": "PRIMARY_REVIEW_TARGET"
+              }
+            ],
+            "mentioned_only_count": 7
+          },
+          {
+            "video_id": "V0022",
+            "num_gt_yes": 3,
+            "num_gt_no": 2,
+            "status": "UNKNOWN",
+            "unknown_reason": "below_threshold",
+            "tp": 0,
+            "fp": 0,
+            "fn": 3,
+            "num_candidates": 12,
+            "num_candidates_uncapped": 12,
+            "gt_yes": [
+              "Bò Bía A Sển — Dưới cầu Quang Trung, Cần Thơ",
+              "Bánh Mì Ba Cô — Đường Nam Kỳ Khởi Nghĩa, Cần Thơ",
+              "Nem Nướng / Bò Lá Lốt Cái Răng — Cái Răng, Cần Thơ"
+            ],
+            "primary_targets": [],
+            "mentioned_only_count": 12
+          },
+          {
+            "video_id": "V0086",
+            "num_gt_yes": 1,
+            "num_gt_no": 3,
+            "status": "PRIMARY_FOUND",
+            "unknown_reason": null,
+            "tp": 0,
+            "fp": 2,
+            "fn": 1,
+            "num_candidates": 8,
+            "num_candidates_uncapped": 8,
+            "gt_yes": [
+              "Trạm Nướng (Trạm 2) — 71-73 Trần Thái Tông, Cầu Giấy, Hà Nội"
+            ],
+            "primary_targets": [
+              {
+                "place_name": "BÒ NƯỚNG THAN HOA",
+                "address": "73 TRẦN THÁI TÔNG",
+                "confidence": 0.7992,
+                "source_hint": "OCR",
+                "role_prediction": "PRIMARY_REVIEW_TARGET"
+              },
+              {
+                "place_name": "10 Đại La",
+                "address": "10 Đại La",
+                "confidence": 0.6823,
+                "source_hint": "OCR",
+                "role_prediction": "PRIMARY_REVIEW_TARGET"
+              }
+            ],
+            "mentioned_only_count": 6
+          }
+        ]
+      }
+    }
+  }
+}
