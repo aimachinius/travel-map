@@ -1,5 +1,3 @@
-import { useFpsMonitor } from './hooks/useFpsMonitor'
-
 interface BottomUtilityBarProps {
   tileStyle: 'dark' | 'standard'
   onToggleTileStyle: () => void
@@ -9,14 +7,6 @@ export default function BottomUtilityBar({
   tileStyle,
   onToggleTileStyle,
 }: BottomUtilityBarProps) {
-  const { fps, status } = useFpsMonitor()
-
-  const getFpsColor = () => {
-    if (status === 'smooth') return '#3b5335'
-    if (status === 'medium') return '#d97706'
-    return '#dc2626'
-  }
-
   return (
     <div className="bottom-utility-dock" aria-label="Công cụ bản đồ phía dưới">
       {/* Nút chuyển Bản đồ Sáng / Tối */}
@@ -45,12 +35,6 @@ export default function BottomUtilityBar({
         </svg>
         <span>{tileStyle === 'dark' ? 'Bản đồ Tối' : 'Bản đồ Sáng'}</span>
       </button>
-
-      {/* Bộ đo FPS thời gian thực */}
-      <div className="bottom-util-fps liquid-glass" title="Tốc độ khung hình mượt mà thực tế">
-        <span className="fps-dot" style={{ backgroundColor: getFpsColor() }} />
-        <span style={{ fontWeight: 600 }}>{fps} FPS</span>
-      </div>
     </div>
   )
 }

@@ -16,6 +16,8 @@ interface ControlsAreaProps {
   onUseCurrentLocation: () => void
   isLocating: boolean
   matchedCount: number
+  isAuthenticated?: boolean
+  onRequireLogin?: () => void
 }
 
 export default function ControlsArea({
@@ -32,12 +34,18 @@ export default function ControlsArea({
   onUseCurrentLocation,
   isLocating,
   matchedCount,
+  isAuthenticated = false,
+  onRequireLogin,
 }: ControlsAreaProps) {
   const [pasteNotice, setPasteNotice] = useState(false)
   const [isCollapsed, setIsCollapsed] = useState(false)
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault()
+    if (!isAuthenticated) {
+      onRequireLogin?.()
+      return
+    }
     onSubmit(inputValue)
   }
 
@@ -208,15 +216,31 @@ export default function ControlsArea({
           <input
             type="text"
             className="video-input"
-            value={inputValue}
-            onChange={(e) => onInputChange(e.target.value)}
-            placeholder="Dán đường dẫn video TikTok..."
+            value={isAuthenticated ? inputValue : ''}
+            onChange={(e) => {
+              if (!isAuthenticated) {
+                onRequireLogin?.()
+                return
+              }
+              onInputChange(e.target.value)
+            }}
+            onClick={() => {
+              if (!isAuthenticated) {
+                onRequireLogin?.()
+              }
+            }}
+            readOnly={!isAuthenticated}
+            placeholder={
+              isAuthenticated
+                ? 'Dán đường dẫn video TikTok...'
+                : 'Đăng nhập để dán link TikTok phân tích...'
+            }
             autoComplete="off"
             spellCheck="false"
             aria-label="Đường dẫn video TikTok"
           />
 
-          {inputValue.length > 0 && (
+          {isAuthenticated && inputValue.length > 0 && (
             <button
               type="button"
               className="clear-btn"
@@ -231,18 +255,20 @@ export default function ControlsArea({
             </button>
           )}
 
-          <button
-            type="button"
-            className="paste-btn"
-            onClick={handlePaste}
-            title={pasteNotice ? 'Đã dán!' : 'Dán từ bộ nhớ tạm'}
-            aria-label="Dán liên kết"
-          >
-            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2">
-              <rect x="8" y="2" width="8" height="4" rx="1" ry="1" />
-              <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" />
-            </svg>
-          </button>
+          {isAuthenticated && (
+            <button
+              type="button"
+              className="paste-btn"
+              onClick={handlePaste}
+              title={pasteNotice ? 'Đã dán!' : 'Dán từ bộ nhớ tạm'}
+              aria-label="Dán liên kết"
+            >
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2">
+                <rect x="8" y="2" width="8" height="4" rx="1" ry="1" />
+                <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" />
+              </svg>
+            </button>
+          )}
         </div>
 
         {/* Circular search button */}

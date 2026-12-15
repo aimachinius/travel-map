@@ -50,8 +50,13 @@
   --transition-glass: transform 0.2s var(--ease-smooth), border-color 0.2s ease, background 0.2s ease, box-shadow 0.2s ease;
 
   position: relative;
-  width: 100%;
-  height: calc(100vh - 76px);
+  max-width: 1380px;
+  width: calc(100% - 40px);
+  height: calc(100vh - 104px);
+  margin: 14px auto;
+  border-radius: 24px;
+  border: 1px solid #dce5d5;
+  box-shadow: 0 12px 36px rgba(44, 62, 46, 0.10);
   overflow: hidden;
   font-family: var(--font-primary);
   background-color: var(--bg-page);
@@ -504,8 +509,8 @@
    ========================================================================== */
 .bottom-utility-dock {
   position: absolute;
-  right: calc(min(720px, 84vh) * 9 / 16 + 68px);
-  bottom: 12px;
+  right: calc(min(670px, 76vh) * 9 / 16 + 92px);
+  bottom: 16px;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -562,51 +567,46 @@
    ========================================================================== */
 .left-floating-dock {
   position: absolute;
-  left: 0;
-  top: 50%;
-  transform: translateY(-50%);
+  left: 16px;
+  top: 24px;
+  transform: none;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
   z-index: 30;
 }
 
 .glass-circle-btn {
-  width: 48px;
-  height: 48px;
-  border-radius: 0 16px 16px 0;
-  border-left: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 14px;
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(255, 255, 255, 0.94);
-  border-top: 1px solid #e2e8db;
-  border-right: 1px solid #e2e8db;
-  border-bottom: 1px solid #e2e8db;
+  background: rgba(255, 255, 255, 0.95);
+  border: 1px solid #e2e8db;
   color: #3b5335;
   cursor: pointer;
   outline: none;
   position: relative;
-  box-shadow: 2px 4px 16px rgba(44, 62, 46, 0.08);
-  /* Ấn sâu vào mép trái một chút ở trạng thái mặc định */
-  transform: translateX(-16px);
-  padding-left: 10px;
-  opacity: 0.88;
-  transition: transform 0.25s cubic-bezier(0.16, 1, 0.3, 1), background 0.2s ease, border-color 0.2s ease, color 0.2s ease, box-shadow 0.2s ease, opacity 0.2s ease;
+  box-shadow: 0 4px 16px rgba(44, 62, 46, 0.10);
+  transform: none;
+  padding: 0;
+  opacity: 0.96;
+  transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), background 0.2s ease, border-color 0.2s ease, color 0.2s ease, box-shadow 0.2s ease, opacity 0.2s ease;
 }
 
 .glass-circle-btn:hover {
   background: #3b5335;
   border-color: #3b5335;
   color: #ffffff;
-  /* Đưa chuột vào thì lộ nhẹ ra ngoài mép trái */
-  transform: translateX(4px);
+  transform: scale(1.06);
   opacity: 1;
-  box-shadow: 4px 8px 24px rgba(59, 83, 53, 0.28);
+  box-shadow: 0 8px 22px rgba(59, 83, 53, 0.26);
 }
 
 .glass-circle-btn:active {
-  transform: translateX(1px) scale(0.97);
+  transform: scale(0.97);
 }
 
 .dock-tooltip {
@@ -638,8 +638,8 @@
    ========================================================================== */
 .controls-area {
   position: absolute;
-  left: 48px;
-  bottom: 12px;
+  left: 16px;
+  bottom: 16px;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -1034,7 +1034,7 @@
    ========================================================================== */
 .video-display-area {
   position: absolute;
-  right: 44px;
+  right: 72px;
   top: 50%;
   transform: translateY(-50%);
   display: flex;
@@ -1196,52 +1196,47 @@
    Cụm phím tác vụ phải (Right Floating Dock) - Gắn sát tường phải đối xứng cụm trái
    ========================================================================== */
 .frame-floating-controls {
-  position: fixed;
-  right: 0;
+  position: absolute;
+  right: 16px;
   top: 50%;
   transform: translateY(-50%);
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
   z-index: 60;
 }
 
 .frame-action-btn {
-  width: 46px;
-  height: 44px;
-  border-radius: 16px 0 0 16px;
-  border-right: none;
+  width: 42px;
+  height: 42px;
+  border-radius: 14px;
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(255, 255, 255, 0.94);
-  border-top: 1px solid #e2e8db;
-  border-left: 1px solid #e2e8db;
-  border-bottom: 1px solid #e2e8db;
+  background: rgba(255, 255, 255, 0.95);
+  border: 1px solid #e2e8db;
   color: #3b5335;
   cursor: pointer;
   outline: none;
   position: relative;
-  box-shadow: -2px 4px 16px rgba(44, 62, 46, 0.08);
-  /* Ấn sâu vào mép tường phải một chút ở trạng thái mặc định (đối xứng 3 nút bên trái) */
-  transform: translateX(16px);
-  padding-right: 10px;
-  opacity: 0.88;
-  transition: transform 0.25s cubic-bezier(0.16, 1, 0.3, 1), background 0.2s ease, border-color 0.2s ease, color 0.2s ease, box-shadow 0.2s ease, opacity 0.2s ease;
+  box-shadow: 0 4px 16px rgba(44, 62, 46, 0.10);
+  transform: none;
+  padding: 0;
+  opacity: 0.96;
+  transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), background 0.2s ease, border-color 0.2s ease, color 0.2s ease, box-shadow 0.2s ease, opacity 0.2s ease;
 }
 
 .frame-action-btn:hover {
   background: #3b5335;
   border-color: #3b5335;
   color: #ffffff;
-  /* Đưa chuột vào thì lộ nhẹ ra ngoài mép tường phải */
-  transform: translateX(-4px);
+  transform: scale(1.06);
   opacity: 1;
-  box-shadow: -4px 8px 24px rgba(59, 83, 53, 0.28);
+  box-shadow: 0 8px 22px rgba(59, 83, 53, 0.26);
 }
 
 .frame-action-btn:active {
-  transform: translateX(-1px) scale(0.97);
+  transform: scale(0.97);
 }
 
 /* Tooltip hiển thị trượt về bên trái cho cụm nút phải */
@@ -1380,8 +1375,8 @@
 /* Nút huy hiệu bật âm thanh nhanh trên màn hình video khi đang tắt tiếng */
 .tiktok-mute-badge {
   position: absolute;
-  top: 18px;
-  right: 18px;
+  bottom: 20px;
+  left: 16px;
   z-index: 25;
   display: inline-flex;
   align-items: center;

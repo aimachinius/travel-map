@@ -199,12 +199,6 @@ export default function FoodSpotLanding() {
                 <Link className="fs-button" to="/explore" onClick={handleGoToExplore}>
                   Khám phá ngay <Icon name="arrow" />
                 </Link>
-                <a className="fs-text-link" href="#features">
-                  Tìm hiểu tính năng ↗
-                </a>
-              </div>
-              <div className="fs-hero-note">
-                <span>⌖</span> Một bản đồ, thêm nhiều trải nghiệm ngon.
               </div>
             </div>
             <div className="fs-hero-visual">
@@ -359,9 +353,9 @@ export default function FoodSpotLanding() {
                   className="fs-leaflet-map"
                 >
                   <TileLayer
-                    attribution="&copy; OpenStreetMap contributors &copy; CARTO"
-                    url={`https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png?key=${import.meta.env.VITE_CARTO_API_KEY}`}
-                    maxNativeZoom={18}
+                    attribution="&copy; OpenStreetMap contributors"
+                    url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+                    maxNativeZoom={19}
                     maxZoom={20}
                   />
 
@@ -519,9 +513,20 @@ export default function FoodSpotLanding() {
                 <h2>Bạn muốn đóng góp hoặc chia sẻ quán ngon?</h2>
                 <p>Hãy gửi ngay gợi ý để Food Spot ngày càng hoàn thiện hơn cho cộng đồng yêu ẩm thực.</p>
               </div>
-              <a className="fs-button" href="mailto:contact@foodspot.vn">
+              <button
+                type="button"
+                className="fs-button"
+                onClick={(e) => {
+                  const btn = e.currentTarget
+                  navigator.clipboard?.writeText('contact@foodspot.vn').catch(() => {})
+                  btn.textContent = '✓ Đã sao chép: contact@foodspot.vn'
+                  setTimeout(() => {
+                    btn.textContent = 'Gửi đóng góp ngay ↗'
+                  }, 2500)
+                }}
+              >
                 Gửi đóng góp ngay <span>↗</span>
-              </a>
+              </button>
             </div>
           </div>
         </section>

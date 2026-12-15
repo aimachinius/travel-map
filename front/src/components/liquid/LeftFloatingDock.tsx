@@ -45,6 +45,7 @@ export default function LeftFloatingDock({
 
   return (
     <aside className="left-floating-dock" aria-label="Cụm phím tác vụ nhanh">
+<<<<<<< Updated upstream
       {/* 1. Bộ Sưu Tập Món & Quán Đã Lưu (Gộp Video Review + Quán Ăn) */}
       <button
         type="button"
@@ -52,6 +53,38 @@ export default function LeftFloatingDock({
         onClick={() => onOpenDrawer('saved-spots')}
         title="Bộ sưu tập Quán & Video đã lưu"
         aria-label="Bộ sưu tập đã lưu"
+=======
+      {/* 1. Saved / Liked Videos Collection */}
+      <button
+        type="button"
+        className="glass-circle-btn liquid-glass"
+        onClick={() => onOpenDrawer('liked-videos')}
+        title="Bộ sưu tập video đã thích"
+        aria-label="Bộ sưu tập video đã thích"
+      >
+        <svg
+          viewBox="0 0 24 24"
+          width="20"
+          height="20"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
+        </svg>
+        <span className="dock-tooltip">Video đã thích</span>
+      </button>
+
+      {/* 2. Liked Places */}
+      <button
+        type="button"
+        className="glass-circle-btn liquid-glass"
+        onClick={() => onOpenDrawer('liked-places')}
+        title="Các địa điểm đã thích"
+        aria-label="Địa điểm yêu thích"
+>>>>>>> Stashed changes
       >
         <svg
           viewBox="0 0 24 24"

@@ -12,8 +12,6 @@ export interface LocationHub {
 export const POPULAR_HUBS: LocationHub[] = [
   { id: 'hanoi', name: 'Hà Nội', lat: 21.0285, lng: 105.8542, city: 'Hà Nội', icon: '🏛️' },
   { id: 'hcm', name: 'TP. Hồ Chí Minh', lat: 10.7769, lng: 106.7009, city: 'TP. HCM', icon: '🏙️' },
-  { id: 'tokyo', name: 'Tokyo', lat: 35.6762, lng: 139.6503, city: 'Tokyo', icon: '🗼' },
-  { id: 'dubai', name: 'Dubai', lat: 25.2048, lng: 55.2708, city: 'Dubai', icon: '✈️' },
 ]
 
 export const RADIUS_OPTIONS = [1, 3, 5, 10, 25] as const

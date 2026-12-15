@@ -69,6 +69,10 @@ interface LiquidGlassExperienceProps {
 }
 
 export default function LiquidGlassExperience({ isActive = true }: LiquidGlassExperienceProps) {
+<<<<<<< Updated upstream
+=======
+  const { token, logout } = useAuth()
+>>>>>>> Stashed changes
   const navigate = useNavigate()
   const [playlist, setPlaylist] = useState<VideoPlaylistItem[]>(PRESET_PLAYLIST)
   const [currentIndex, setCurrentIndex] = useState<number>(0)
@@ -559,13 +563,45 @@ export default function LiquidGlassExperience({ isActive = true }: LiquidGlassEx
     )
   }
 
+<<<<<<< Updated upstream
   // Xử lý gửi link tìm kiếm & trích xuất qua AI Server trên Colab
+=======
+  const activeWsRef = useRef<WebSocket | null>(null)
+
+  useEffect(() => {
+    return () => {
+      if (activeWsRef.current) {
+        activeWsRef.current.close()
+        activeWsRef.current = null
+      }
+    }
+  }, [])
+
+  const handleRequireLogin = useCallback(() => {
+    showToast(
+      'info',
+      'Yêu cầu đăng nhập',
+      'Vui lòng đăng nhập để dùng AI phân tích video.',
+    )
+    setTimeout(() => navigate('/login'), 600)
+  }, [showToast, navigate])
+
+  // Xử lý gửi link tìm kiếm / phân tích AI
+>>>>>>> Stashed changes
   const handleSearchSubmit = async (url: string) => {
-    const trimmed = url.trim()
+    if (!token) {
+      handleRequireLogin()
+      return
+    }
+    let trimmed = url.trim()
     if (!trimmed) {
       setHasError(true)
       showToast('error', 'Chưa nhập liên kết', 'Vui lòng dán link video TikTok hoặc YouTube Shorts.')
       return
+    }
+    if (!/^https?:\/\//i.test(trimmed) && /(tiktok\.com|youtu\.?be)/i.test(trimmed)) {
+      trimmed = `https://${trimmed}`
+      setInputValue(trimmed)
     }
 
     // Chặn người dùng vãng lai - Bắt buộc đăng nhập để sử dụng tài nguyên AI
@@ -688,6 +724,7 @@ export default function LiquidGlassExperience({ isActive = true }: LiquidGlassEx
         desc: `${currentHub.name}, Việt Nam`,
       }
 
+<<<<<<< Updated upstream
       setPlaylist((prev) => [fallbackItem, ...prev])
       setCurrentIndex(0)
       setCurrentVideo(fallbackItem)
@@ -698,6 +735,79 @@ export default function LiquidGlassExperience({ isActive = true }: LiquidGlassEx
         'Đã thêm video vào bản đồ',
         err?.message || 'Video đã được đưa lên bản đồ để bạn trải nghiệm.',
       )
+=======
+      const ws = createAnalysisWebSocket(
+        token,
+        (msg: unknown) => {
+          const wsMsg = msg as AnalysisWebSocketMessage
+          if (wsMsg?.event === 'ANALYSIS_UPDATED' && wsMsg?.data) {
+            const data = wsMsg.data
+            if (data.analysis_run_id === submitRes.analysis_run_id) {
+              if (data.status === 'PROCESSING') {
+                showToast('info', 'AI đang xử lý', 'Máy chủ AI đang phân tích khung hình & OCR biển hiệu...')
+              } else if (data.status === 'COMPLETED') {
+                const rest = data.restaurant
+                if (rest) {
+                  const newItem: VideoPlaylistItem = {
+                    id: videoId,
+                    url: trimmed,
+                    title: rest.name,
+                    author: '@tiktok_creator',
+                    locationName: rest.name,
+                    lat: rest.latitude,
+                    lng: rest.longitude,
+                    gmapQuery: `${rest.name}, ${rest.address || ''}`,
+                    category: 'Quán ăn',
+                    icon: '🍜',
+                    desc: rest.address || 'Địa chỉ được nhận diện từ video review ẩm thực.',
+                    placeId: rest.id,
+                  }
+                  setFilterMode('trending')
+                  setPlaylist((prev) => [newItem, ...prev.filter((p) => p.id !== newItem.id)])
+                  setCurrentIndex(0)
+                  setCurrentVideo(newItem)
+                  setInputValue(trimmed)
+                  setTargetLocation({ lat: rest.latitude, lng: rest.longitude })
+                  showToast('success', 'Nhận diện thành công!', `Đã ghim "${rest.name}" lên bản đồ.`)
+                } else {
+                  showToast(
+                    'info',
+                    'Không tìm thấy địa điểm (UNKNOWN)',
+                    'Video không chứa tên hoặc địa chỉ quán rõ ràng.',
+                  )
+                }
+                ws.close()
+                activeWsRef.current = null
+              } else if (data.status === 'FAILED') {
+                showToast('error', 'Phân tích thất bại', data.error_message || 'AI không nhận diện được quán.')
+                ws.close()
+                activeWsRef.current = null
+              }
+            }
+          }
+        },
+        (err) => {
+          console.warn('WS error:', err)
+        },
+        () => {
+          activeWsRef.current = null
+        },
+      )
+      activeWsRef.current = ws
+    } catch (err: unknown) {
+      const msg = (err as Error)?.message || 'Không thể kết nối máy chủ.'
+      if (/401|xác thực|unauthorized/i.test(msg)) {
+        logout()
+        showToast(
+          'info',
+          'Phiên đăng nhập đã hết hạn',
+          'Vui lòng đăng nhập lại để tiếp tục phân tích video.',
+        )
+        setTimeout(() => navigate('/login'), 800)
+        return
+      }
+      showToast('error', 'Lỗi gửi phân tích', msg)
+>>>>>>> Stashed changes
     }
   }
 
@@ -796,6 +906,7 @@ export default function LiquidGlassExperience({ isActive = true }: LiquidGlassEx
         onToggleTileStyle={handleToggleTileStyle}
       />
 
+<<<<<<< Updated upstream
       {/* Left Dock */}
       <LeftFloatingDock
         onOpenDrawer={(mode) => setDrawerMode(mode)}
@@ -813,6 +924,24 @@ export default function LiquidGlassExperience({ isActive = true }: LiquidGlassEx
         onSelectSavedPlace={handleSelectSavedPlace}
         onUnsaveSpot={handleUnsaveSpot}
       />
+=======
+      {/* Left Dock (Chỉ hiện khi đã đăng nhập) */}
+      {token && <LeftFloatingDock onOpenDrawer={(mode) => setDrawerMode(mode)} />}
+
+      {/* Slide-in Drawer */}
+      {token && (
+        <LiquidDrawer
+          mode={drawerMode}
+          playlist={activePlaylist}
+          onClose={() => setDrawerMode(null)}
+          onSelectPlaylistItem={(idx) => playVideoByIndex(idx)}
+          onSelectLocation={(lat, lng, name) => {
+            setTargetLocation({ lat, lng })
+            if (name) showToast('info', 'Bay tới quán', name)
+          }}
+        />
+      )}
+>>>>>>> Stashed changes
 
       {/* Controls Area (Bottom-Left) */}
       <ControlsArea
@@ -832,6 +961,8 @@ export default function LiquidGlassExperience({ isActive = true }: LiquidGlassEx
         onUseCurrentLocation={handleUseCurrentLocation}
         isLocating={isLocating}
         matchedCount={activePlaylist.length}
+        isAuthenticated={Boolean(token)}
+        onRequireLogin={handleRequireLogin}
       />
 
       {/* Video Display Area (Right Side 9:16 Frame) */}

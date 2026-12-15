@@ -806,6 +806,7 @@ export default function LiquidVideoPlayer({
               </span>
             </button>
 
+<<<<<<< Updated upstream
             {/* Nút 1 Chạm: Lưu / Bỏ lưu Bộ Sưu Tập Quán & Video */}
             <button
               type="button"
@@ -830,6 +831,33 @@ export default function LiquidVideoPlayer({
                 {isSaved ? 'Đã lưu quán này (Bấm để bỏ lưu)' : '🔖 Lưu quán & video'}
               </span>
             </button>
+=======
+            {/* Nút Lưu quán / Bỏ lưu (Chỉ hiện khi đã đăng nhập) */}
+            {token && (
+              <button
+                type="button"
+                className={`frame-action-btn liquid-glass ${isSaved ? 'is-saved' : ''}`}
+                onClick={handleToggleSave}
+                aria-label={isSaved ? 'Bỏ lưu quán' : 'Lưu quán yêu thích'}
+              >
+                <svg
+                  viewBox="0 0 24 24"
+                  width="18"
+                  height="18"
+                  fill={isSaved ? '#ff007f' : 'none'}
+                  stroke={isSaved ? '#ff007f' : 'currentColor'}
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z" />
+                </svg>
+                <span className="dock-tooltip right-side">
+                  {isSaved ? 'Đã lưu (Bấm để bỏ lưu)' : '❤️ Lưu quán này'}
+                </span>
+              </button>
+            )}
+>>>>>>> Stashed changes
 
             {/* Mở Google Maps định vị quán */}
             <a
