@@ -23,7 +23,7 @@ from pathlib import Path
 import shutil
 import sys
 import tempfile
-from time import perf_counter
+from time import perf_counter, sleep
 from typing import Any, Literal
 
 import cv2
@@ -375,6 +375,34 @@ def _timed_call(fn, *args, **kwargs):
     return res, round(perf_counter() - t0, 3)
 
 
+def _download_video_with_retry(
+    *,
+    video_url: str,
+    output_dir: Path,
+    video_id: str,
+    attempts: int = 3,
+    delay_sec: float = 2.0,
+) -> Path:
+    last_exc: Exception | None = None
+    for attempt in range(1, attempts + 1):
+        try:
+            return download_video(video_url=video_url, output_dir=output_dir, video_id=video_id)
+        except Exception as exc:
+            last_exc = exc
+            if attempt < attempts:
+                logger.warning(
+                    "[%s] Video download attempt %d/%d failed (%s), retrying in %.1fs...",
+                    video_id,
+                    attempt,
+                    attempts,
+                    exc,
+                    delay_sec,
+                )
+                sleep(delay_sec)
+    assert last_exc is not None
+    raise last_exc
+
+
 def _extract_ephemeral_sync(req: ExtractRequest) -> dict[str, Any]:
     t_total = perf_counter()
     video_id = extract_video_id(req.url)
@@ -407,7 +435,7 @@ def _extract_ephemeral_sync(req: ExtractRequest) -> dict[str, Any]:
         with ThreadPoolExecutor(max_workers=2) as pool:
             dl_fut = pool.submit(
                 _timed_call,
-                download_video,
+                _download_video_with_retry,
                 video_url=req.url,
                 output_dir=video_dir / "video",
                 video_id=video_id,

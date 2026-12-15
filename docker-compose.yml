@@ -53,7 +53,7 @@
       # AI_SERVER_EXTRACT_URL: https://funk-smooth-alive-hosting.trycloudflare.com/api/v1/extract
       AI_SERVER_EXTRACT_URL: http://ai-pipeline:8002/api/v1/extract
       AI_REQUEST_TIMEOUT: 360
-    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "2", "--backlog", "512"]
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1", "--backlog", "512"]
     depends_on:
       db:
         condition: service_healthy
@@ -103,6 +103,9 @@
       AI_PART1_PORT: "8002"
       AI_PART1_DEVICE: "cpu"
       PART2_VISUAL_URL: ""
+    dns:
+      - 8.8.8.8
+      - 1.1.1.1
     command: ["uvicorn", "ai_part1.api_server:app", "--host", "0.0.0.0", "--port", "8002"]
     volumes:
       - ./dataset_pipeline:/app/dataset_pipeline
