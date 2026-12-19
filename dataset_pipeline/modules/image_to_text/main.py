@@ -42,21 +42,24 @@ def create_operators(op_param_list, global_config=None):
         ops.append(op)
     return ops
 
-def load_model(model_dir, nm, device_id=None):
-    model_file_path = os.path.join(model_dir, nm + ".onnx")
-    
-    if not os.path.exists(model_file_path):
-        raise ValueError("not find model file path {}".format(
-            model_file_path))
-
-    def cuda_is_available():
-        try:
-            import torch
-            if torch.cuda.is_available() and (device_id is None or torch.cuda.device_count() > device_id):
-                return True
-        except Exception:
-            return False
+def _should_use_cuda(device=None, device_id=None):
+    req = (device if device is not None else os.getenv("AI_PART1_DEVICE", "auto")).strip().lower()
+    if req == "cpu":
         return False
+    try:
+        import torch
+        if torch.cuda.is_available() and (device_id is None or torch.cuda.device_count() > device_id):
+            return True
+    except Exception:
+        return False
+    return False
+
+
+def load_model(model_dir, nm, device_id=None, device=None):
+    model_file_path = os.path.join(model_dir, nm + ".onnx")
+
+    if not os.path.exists(model_file_path):
+        raise ValueError("not find model file path {}".format(model_file_path))
 
     options = ort.SessionOptions()
     options.enable_cpu_mem_arena = False
@@ -65,31 +68,35 @@ def load_model(model_dir, nm, device_id=None):
     options.inter_op_num_threads = 2
 
     run_options = ort.RunOptions()
-    if cuda_is_available():
+    available_providers = ort.get_available_providers()
+    if _should_use_cuda(device=device, device_id=device_id) and "CUDAExecutionProvider" in available_providers:
+        dev_idx = device_id if device_id is not None else 0
         cuda_provider_options = {
-            "device_id": device_id if device_id is not None else 0,
-            "gpu_mem_limit": 512 * 1024 * 1024,
+            "device_id": dev_idx,
             "arena_extend_strategy": "kNextPowerOfTwo",
         }
         sess = ort.InferenceSession(
             model_file_path,
             options=options,
-            providers=['CUDAExecutionProvider'],
-            provider_options=[cuda_provider_options]
-            )
-        run_options.add_run_config_entry("memory.enable_memory_arena_shrinkage", "gpu:" + str(device_id if device_id is not None else 0))
+            providers=[("CUDAExecutionProvider", cuda_provider_options), "CPUExecutionProvider"],
+        )
+        if "CUDAExecutionProvider" in sess.get_providers():
+            run_options.add_run_config_entry("memory.enable_memory_arena_shrinkage", f"gpu:{dev_idx}")
+        else:
+            run_options.add_run_config_entry("memory.enable_memory_arena_shrinkage", "cpu")
     else:
         sess = ort.InferenceSession(
             model_file_path,
             options=options,
-            providers=['CPUExecutionProvider'])
+            providers=["CPUExecutionProvider"],
+        )
         run_options.add_run_config_entry("memory.enable_memory_arena_shrinkage", "cpu")
-    
+
     return (sess, run_options)
 
 
 class TextDetector:
-    def __init__(self, model_dir, device_id=None):
+    def __init__(self, model_dir, device_id=None, device=None):
         pre_process_list = [{
             'DetResizeForTest': {
                 'limit_side_len': 960,
@@ -113,7 +120,7 @@ class TextDetector:
                               "unclip_ratio": 2, "use_dilation": False, "score_mode": "fast", "box_type": "quad"}
 
         self.postprocess_op = build_post_process(postprocess_params)
-        self.predictor, self.run_options = load_model(model_dir, 'det', device_id)
+        self.predictor, self.run_options = load_model(model_dir, 'det', device_id, device=device)
         self.input_tensor = self.predictor.get_inputs()[0]
 
         img_h, img_w = self.input_tensor.shape[2:]
@@ -230,22 +237,51 @@ def sorted_boxes(dt_boxes):
                 break
     return _boxes
 
-def load_recognizer():
-    # Đổi từ 'vgg_seq2seq' sang 'vgg_transformer'
+def load_recognizer(device=None):
     config = Cfg.load_config_from_name('vgg_transformer')
-    config['cnn']['pretrained'] = False # Not pretraining, just loading inference weights
-    config['device'] = 'cpu'
-    
-    try:
-        import torch
-        if torch.cuda.is_available():
-            config['device'] = 'cuda:0'
-            print("VietOCR uses GPU.")
-    except Exception:
-        pass
-        
-    detector = Predictor(config)
-    return detector
+    config['cnn']['pretrained'] = False
+    config['device'] = 'cuda:0' if _should_use_cuda(device=device) else 'cpu'
+    return Predictor(config)
+
+
+def recognize_crops_batch(recognizer, pil_imgs, batch_size=24):
+    if not pil_imgs:
+        return []
+    texts = []
+    use_batch = hasattr(recognizer, "predict_batch")
+    for start in range(0, len(pil_imgs), max(1, batch_size)):
+        chunk = pil_imgs[start : start + batch_size]
+        if use_batch and len(chunk) > 1:
+            try:
+                batch_out = recognizer.predict_batch(chunk)
+                texts.extend(str(t).strip() for t in batch_out)
+                continue
+            except Exception:
+                use_batch = False
+        texts.extend(str(recognizer.predict(im)).strip() for im in chunk)
+    return texts
+
+
+def extract_text_from_image(img_path, detector, recognizer, batch_size=24):
+    img = cv2.imread(str(img_path))
+    if img is None:
+        return ""
+
+    img_rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
+    dt_boxes = detector(img_rgb)
+    if dt_boxes is None or len(dt_boxes) == 0:
+        return ""
+
+    dt_boxes = sorted_boxes(dt_boxes)
+    pil_imgs = []
+    for box in dt_boxes:
+        crop_img = get_rotate_crop_image(img, box)
+        if crop_img is None or crop_img.size == 0:
+            continue
+        pil_imgs.append(Image.fromarray(cv2.cvtColor(crop_img, cv2.COLOR_BGR2RGB)))
+
+    texts = recognize_crops_batch(recognizer, pil_imgs, batch_size=batch_size)
+    return "\n".join(t for t in texts if t).strip()
 
 def process_image(img_path, output_dir, detector, recognizer):
     img = cv2.imread(img_path)

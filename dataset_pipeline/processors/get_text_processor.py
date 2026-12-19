@@ -1,4 +1,4 @@
-﻿import json
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -7,6 +7,10 @@ from pathlib import Path
 def scrape_tiktok(
     video_url: str,
     output_dir: str | Path,
+    max_comments: int = 100,
+    max_replies: int = 20,
+    skip_geocode: bool = True,
+    skip_model_server: bool = True,
 ) -> dict:
     output_dir = Path(output_dir).resolve()
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -27,7 +31,15 @@ def scrape_tiktok(
         video_url,
         "--output",
         str(output_dir),
+        "--max-comments",
+        str(max_comments),
+        "--max-replies",
+        str(max_replies),
     ]
+    if skip_geocode:
+        command.append("--skip-geocode")
+    if skip_model_server:
+        command.append("--skip-model-server")
 
     subprocess.run(command, check=True)
 

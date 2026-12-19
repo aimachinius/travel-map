@@ -12,16 +12,105 @@ from __future__ import annotations
 
 import argparse
 import json
+from difflib import SequenceMatcher
 from pathlib import Path
 import re
 
 import joblib
 import numpy as np
 
-from candidate_extractor import extract_candidates
-from features import CandidateSample, extract_semantic_features, extract_structured_features
+from candidate_extractor import (
+    _HAS_VENUE_WORD,
+    _house_token,
+    _is_generic_area,
+    _is_similar,
+    _is_valid_address,
+    _street_core,
+    extract_candidates,
+)
+from features import CandidateSample, extract_semantic_features, extract_structured_features, strip_accents_lower
 
 _MODEL_CACHE: dict[Path, dict] = {}
+_SOURCE_TRUST = {"POI": 5, "CAPTION": 4, "OCR": 3, "STT": 2, "COMMENT": 1}
+
+
+def is_concrete_address(address: str) -> bool:
+    addr = (address or "").strip()
+    if len(addr) < 6 or _is_generic_area(addr):
+        return False
+    return _is_valid_address(addr, addr)
+
+
+def is_same_concrete_address(a: str, b: str) -> bool:
+    if not is_concrete_address(a) or not is_concrete_address(b):
+        return False
+    sa, sb = _street_core(a), _street_core(b)
+    ha, hb = _house_token(a), _house_token(b)
+    if ha and hb and len(sa) >= 5 and len(sb) >= 5:
+        if SequenceMatcher(None, sa, sb).ratio() < 0.84:
+            return False
+        if ha == hb:
+            return True
+        if len(ha) == len(hb) and sum(c1 != c2 for c1, c2 in zip(ha, hb)) <= 1 and ("/" in ha or len(ha) >= 3):
+            return True
+        return False
+    if (ha and hb and ha != hb) or (len(sa) >= 5 and len(sb) >= 5 and SequenceMatcher(None, sa, sb).ratio() < 0.84):
+        return False
+    return _is_similar(a, b, threshold=0.84)
+
+
+def _target_name_rank(entry: dict) -> tuple[int, int, int, float]:
+    name = str(entry.get("place_name") or "").strip()
+    addr = str(entry.get("address") or "").strip()
+    pn, pa = strip_accents_lower(name), strip_accents_lower(addr)
+    is_addr_only = 1 if (addr and (not name or pn == pa or pn in pa)) else 0
+    src_rank = _SOURCE_TRUST.get(str(entry.get("source_hint") or "").upper(), 0)
+    has_venue = 1 if _HAS_VENUE_WORD.search(name) else 0
+    return (1 - is_addr_only, src_rank, has_venue, float(entry.get("confidence") or 0.0))
+
+
+def deduplicate_targets_nms(targets: list[dict]) -> list[dict]:
+    if len(targets) <= 1:
+        return targets
+
+    groups: list[list[dict]] = []
+    for item in targets:
+        addr = str(item.get("address") or "").strip()
+        if not is_concrete_address(addr):
+            groups.append([item])
+            continue
+
+        placed = False
+        for grp in groups:
+            rep_addr = str(grp[0].get("address") or "").strip()
+            if is_same_concrete_address(addr, rep_addr):
+                grp.append(item)
+                placed = True
+                break
+        if not placed:
+            groups.append([item])
+
+    deduped: list[dict] = []
+    for grp in groups:
+        if len(grp) == 1:
+            deduped.append(grp[0])
+            continue
+        best_conf = max(float(it.get("confidence") or 0.0) for it in grp)
+        best_name_entry = max(grp, key=_target_name_rank)
+        best_addr_entry = max(
+            grp,
+            key=lambda it: (
+                _SOURCE_TRUST.get(str(it.get("source_hint") or "").upper(), 0),
+                len(str(it.get("address") or "").strip()),
+            ),
+        )
+        merged = dict(best_name_entry)
+        merged["address"] = best_addr_entry.get("address") or merged.get("address") or ""
+        merged["confidence"] = round(best_conf, 4)
+        deduped.append(merged)
+
+    deduped.sort(key=lambda it: float(it.get("confidence") or 0.0), reverse=True)
+    return deduped
 
 
 def _load_bundle(model_path: Path) -> dict:
@@ -200,6 +289,8 @@ def predict_from_record(
             primary_targets.append(entry)
         else:
             mentioned_only.append(entry)
+
+    primary_targets = deduplicate_targets_nms(primary_targets)
 
     status = "PRIMARY_FOUND" if primary_targets else "UNKNOWN"
     return {

@@ -1,16 +1,3 @@
-"""FoodSpot AI Part 1 FastAPI Inference Server (port 8002).
-
-Matches the exact POST /api/v1/extract contract expected by Backend AnalysisService
-(backend/app/services/analysis_service.py) and mock_ai_server/main.py, while adding:
-- Ephemeral TemporaryDirectory processing (deletes .mp4 and frames/ immediately after each request)
-- Early-Exit mode: Stage 1 runs GetText + edge-frame OCR without STT; exits early if a clear
-  restaurant with an address reaches confidence >= 0.75; otherwise runs Stage 2 (STT + remaining OCR)
-- Both `data.restaurant` (top-1, 100% compatible with current Backend) and `data.primary_targets`
-  (full multi-target list for Foodtour videos)
-- Optional UNKNOWN handoff hook to AI Part 2 via PART2_VISUAL_URL (safe fallback when unset)
-- Fast /api/v1/predict-record endpoint for testing directly on pre-extracted JSON records
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -20,6 +7,7 @@ import json
 import logging
 import os
 from pathlib import Path
+import re
 import shutil
 import sys
 import tempfile
@@ -39,11 +27,11 @@ for _p in (str(AI_PART1_DIR), str(PIPELINE_DIR)):
         sys.path.insert(0, _p)
 
 from pipeline import extract_video_id  # noqa: E402
-from predict import _load_bundle, predict_from_record  # noqa: E402
-from processors.frame_extractor import extract_frames  # noqa: E402
+from predict import _load_bundle, is_concrete_address, is_same_concrete_address, predict_from_record  # noqa: E402
+from processors.frame_extractor import extract_frames, extract_frames_in_windows  # noqa: E402
 from processors.get_text_processor import scrape_tiktok  # noqa: E402
-from processors.ocr_processor import run_ocr_on_frames  # noqa: E402
-from processors.stt_processor import transcribe_video  # noqa: E402
+from processors.ocr_processor import preload_ocr_models, run_ocr_on_frames  # noqa: E402
+from processors.stt_processor import preload_stt_model, transcribe_video  # noqa: E402
 from processors.text_normalizer import build_extracted_record  # noqa: E402
 from processors.video_downloader import download_video  # noqa: E402
 
@@ -57,9 +45,25 @@ PART2_VISUAL_URL = (os.getenv("PART2_VISUAL_URL") or "").strip()
 PART2_VISUAL_TIMEOUT = float(os.getenv("PART2_VISUAL_TIMEOUT", "30"))
 AI_DEVICE = os.getenv("AI_PART1_DEVICE", "cpu")
 MAX_CONCURRENCY = max(1, int(os.getenv("AI_MAX_CONCURRENCY", "2")))
-STAGE1_MAX_EDGE_FRAMES = max(4, int(os.getenv("AI_STAGE1_MAX_EDGE_FRAMES", "12")))
+STAGE1_MAX_FRAMES = max(12, int(os.getenv("AI_STAGE1_MAX_FRAMES", "80")))
+BORDERLINE_MIN_CONF = float(os.getenv("AI_BORDERLINE_MIN_CONF", "0.28"))
+PRELOAD_ALL_MODELS = os.getenv("AI_PRELOAD_MODELS", "1").strip().lower() not in {"0", "false", "no"}
+
+_FOODTOUR_REGEX = re.compile(
+    r"(?:food\s*tour|top\s*\d+|\b\d+\s*quán\b|1\s*ngày\s*ăn|ăn\s*sập|list\s*quán|tổng\s*hợp\s*quán|chuỗi\s*quán)",
+    flags=re.IGNORECASE,
+)
+_STT_HOTSPOT_REGEX = re.compile(
+    r"(?:địa\s*chỉ|số\s*nhà|số\s*\d+|đường|phố|kiệt|ngõ|hẻm|quận|phường|nằm\s*ở|nằm\s*ngay|quán\s*tên|cơ\s*sở|chi\s*nhánh)",
+    flags=re.IGNORECASE,
+)
 
 _JOB_SEMAPHORE = asyncio.Semaphore(MAX_CONCURRENCY)
+_RUNTIME_MODEL_STATUS: dict[str, Any] = {
+    "rf_loaded": False,
+    "ocr_loaded": False,
+    "stt_loaded": False,
+}
 
 
 def _cleanup_orphan_temp_dirs() -> int:
@@ -77,16 +81,34 @@ async def lifespan(_app: FastAPI):
     cleaned = _cleanup_orphan_temp_dirs()
     if cleaned:
         logger.info("Cleaned %d stale /tmp/foodspot_p1_* directories on startup", cleaned)
+
     try:
         bundle = _load_bundle(DEFAULT_MODEL_PATH)
+        _RUNTIME_MODEL_STATUS["rf_loaded"] = True
         logger.info(
-            "Loaded AI Part 1 model: %s (threshold=%.2f, semantic=%s)",
+            "Loaded RF model: %s (threshold=%.2f, semantic=%s)",
             bundle.get("model_name"),
             float(bundle.get("threshold", 0.45)),
             bool(bundle.get("uses_semantic", False)),
         )
     except Exception as exc:
-        logger.error("Failed to preload model %s: %s", DEFAULT_MODEL_PATH, exc)
+        logger.error("Failed to preload RF model %s: %s", DEFAULT_MODEL_PATH, exc)
+
+    if PRELOAD_ALL_MODELS:
+        try:
+            ocr_info = preload_ocr_models(device=AI_DEVICE)
+            _RUNTIME_MODEL_STATUS["ocr_loaded"] = True
+            _RUNTIME_MODEL_STATUS["ocr_info"] = ocr_info
+        except Exception as exc:
+            logger.error("Failed to preload OCR models: %s", exc)
+
+        try:
+            stt_info = preload_stt_model(device=AI_DEVICE)
+            _RUNTIME_MODEL_STATUS["stt_loaded"] = True
+            _RUNTIME_MODEL_STATUS["stt_info"] = stt_info
+        except Exception as exc:
+            logger.error("Failed to preload STT model: %s", exc)
+
     try:
         yield
     finally:
@@ -96,7 +118,7 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(
     title="FoodSpot AI Part 1 Extraction Server",
     description="Multimodal TikTok restaurant extractor (GetText + OCR + STT + RandomForest classifier)",
-    version="1.0.0",
+    version="2.0.0",
     lifespan=lifespan,
 )
 
@@ -113,13 +135,13 @@ class ExtractRequest(BaseModel):
     url: str = Field(..., description="Canonical TikTok video URL")
     mode: Literal["early_exit", "full"] = Field(
         default="early_exit",
-        description="early_exit skips STT when Stage 1 finds a high-confidence restaurant with address",
+        description="early_exit runs Stage 2 only when Stage 1 triggers suspicion rules",
     )
     early_exit_confidence: float = Field(
         default=0.75,
         ge=0.45,
         le=0.99,
-        description="Minimum probability for Stage 1 early-exit",
+        description="Minimum max probability for Stage 1 early-exit",
     )
     interval_seconds: float = Field(default=3.0, gt=0.0, le=15.0)
     min_scene_diff: float = Field(default=10.0, ge=0.0, le=100.0)
@@ -162,7 +184,7 @@ def _probe_video_meta(video_path: Path) -> tuple[float, float]:
 def _format_frames_ocr(ocr_results: list[dict[str, Any]]) -> list[dict[str, Any]]:
     details: list[dict[str, Any]] = []
     for item in ocr_results:
-        text = str(item.get("full_text") or item.get("text") or "").strip()
+        text = str(item.get("ocr_text") or item.get("full_text") or item.get("text") or "").strip()
         if not text:
             continue
         details.append(
@@ -334,39 +356,75 @@ def _build_api_response(
     }
 
 
-def _select_stage1_frames(frames: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Select compact intro/outro edge frames for fast Stage 1 OCR without duplicating work in Stage 2."""
-    if len(frames) <= STAGE1_MAX_EDGE_FRAMES:
-        return frames, []
-    edge_indices = [i for i, fr in enumerate(frames) if fr.get("zone") == "edge"]
-    if not edge_indices:
-        half = STAGE1_MAX_EDGE_FRAMES // 2
-        chosen = list(range(half)) + list(range(len(frames) - half, len(frames)))
-    elif len(edge_indices) <= STAGE1_MAX_EDGE_FRAMES:
-        chosen = edge_indices
-    else:
-        half = STAGE1_MAX_EDGE_FRAMES // 2
-        chosen = edge_indices[:half] + edge_indices[-half:]
-    chosen_set = set(chosen)
-    s1 = [fr for i, fr in enumerate(frames) if i in chosen_set]
-    s2 = [fr for i, fr in enumerate(frames) if i not in chosen_set]
-    return s1, s2
-
-
 def _run_ocr_subset(subset_frames: list[dict[str, Any]], manifest_path: Path, out_dir: Path) -> list[dict[str, Any]]:
     if not subset_frames:
         return []
     manifest_path.write_text(json.dumps(subset_frames, ensure_ascii=False, indent=2), encoding="utf-8")
-    return run_ocr_on_frames(manifest_path=manifest_path, output_dir=out_dir)
+    return run_ocr_on_frames(manifest_path=manifest_path, output_dir=out_dir, device=AI_DEVICE)
 
 
-def _should_early_exit(pred: dict[str, Any], min_conf: float) -> bool:
-    for item in pred.get("primary_targets") or []:
-        addr = str(item.get("address") or "").strip()
-        prob = float(item.get("confidence") or 0.0)
-        if len(addr) >= 5 and prob >= min_conf:
-            return True
-    return False
+def _count_distinct_addresses(items: list[dict[str, Any]]) -> int:
+    unique_addrs: list[str] = []
+    for it in items:
+        addr = str(it.get("address") or "").strip()
+        if not is_concrete_address(addr):
+            continue
+        if not any(is_same_concrete_address(addr, prev) for prev in unique_addrs):
+            unique_addrs.append(addr)
+    return len(unique_addrs)
+
+
+def _stage2_trigger_reasons(
+    pred: dict[str, Any],
+    record: dict[str, Any],
+    min_conf: float,
+) -> list[str]:
+    reasons: list[str] = []
+    primary = pred.get("primary_targets") or []
+    mentioned = pred.get("mentioned_only") or []
+    threshold = float(pred.get("threshold") or 0.45)
+
+    if not primary:
+        reasons.append("empty_primary_targets")
+    else:
+        if any(not is_concrete_address(str(it.get("address") or "")) for it in primary):
+            reasons.append("missing_concrete_address")
+        max_prob = max(float(it.get("confidence") or 0.0) for it in primary)
+        if max_prob < min_conf:
+            reasons.append("low_max_confidence")
+
+    combined_text = f"{record.get('caption_text') or ''}\n{record.get('ocr_text_all_frames') or ''}"
+    if _FOODTOUR_REGEX.search(combined_text) or _count_distinct_addresses(primary + mentioned) >= 2:
+        reasons.append("foodtour_or_multi_place")
+
+    if any(BORDERLINE_MIN_CONF <= float(it.get("confidence") or 0.0) < threshold for it in mentioned):
+        reasons.append("borderline_candidates")
+
+    return reasons
+
+
+def _extract_stt_hotspot_windows(stt_result: dict[str, Any] | None) -> list[tuple[float, float]]:
+    if not isinstance(stt_result, dict):
+        return []
+    windows: list[tuple[float, float]] = []
+    for seg in stt_result.get("segments") or []:
+        text = str(seg.get("text") or "")
+        if not text or not _STT_HOTSPOT_REGEX.search(text):
+            continue
+        start = max(0.0, float(seg.get("start") or 0.0) - 1.0)
+        end = float(seg.get("end") or start) + 2.0
+        if end > start:
+            windows.append((start, end))
+    return windows
+
+
+def _needs_micro_ocr(pred: dict[str, Any], sampling_interval: float) -> bool:
+    if sampling_interval <= 1.0:
+        return False
+    primary = pred.get("primary_targets") or []
+    if not primary:
+        return True
+    return any(not is_concrete_address(str(it.get("address") or "")) for it in primary)
 
 
 def _timed_call(fn, *args, **kwargs):
@@ -407,7 +465,7 @@ def _extract_ephemeral_sync(req: ExtractRequest) -> dict[str, Any]:
     t_total = perf_counter()
     video_id = extract_video_id(req.url)
     errors: dict[str, str] = {}
-    timings: dict[str, float | int] = {
+    timings: dict[str, Any] = {
         "download_time_sec": 0.0,
         "get_text_time_sec": 0.0,
         "frame_extract_time_sec": 0.0,
@@ -417,6 +475,8 @@ def _extract_ephemeral_sync(req: ExtractRequest) -> dict[str, Any]:
         "inference_time_sec": 0.0,
         "sampled_frames_count": 0,
         "ocr_frames_processed": 0,
+        "micro_ocr_frames_processed": 0,
+        "stage2_triggers": [],
     }
 
     tmp_root = Path(tempfile.mkdtemp(prefix=f"foodspot_p1_{video_id}_"))
@@ -431,7 +491,6 @@ def _extract_ephemeral_sync(req: ExtractRequest) -> dict[str, Any]:
         stt_result = None
         ocr_results: list[dict[str, Any]] = []
 
-        # Phase 1: Download video + GetText in parallel
         with ThreadPoolExecutor(max_workers=2) as pool:
             dl_fut = pool.submit(
                 _timed_call,
@@ -440,10 +499,43 @@ def _extract_ephemeral_sync(req: ExtractRequest) -> dict[str, Any]:
                 output_dir=video_dir / "video",
                 video_id=video_id,
             )
-            gt_fut = pool.submit(_timed_call, scrape_tiktok, req.url, get_text_dir)
+            gt_fut = pool.submit(
+                _timed_call,
+                scrape_tiktok,
+                req.url,
+                get_text_dir,
+            )
 
             video_path, dl_sec = dl_fut.result()
             timings["download_time_sec"] = dl_sec
+
+            duration_sec, file_size_mb = _probe_video_meta(video_path)
+
+            t_fe = perf_counter()
+            frames = extract_frames(
+                video_path=video_path,
+                output_dir=frames_dir,
+                interval_seconds=req.interval_seconds,
+                max_frames=STAGE1_MAX_FRAMES,
+                min_scene_diff=req.min_scene_diff,
+                adaptive=True,
+            )
+            timings["frame_extract_time_sec"] = round(perf_counter() - t_fe, 3)
+            timings["sampled_frames_count"] = len(frames)
+            sampling_interval = float(frames[0].get("sampling_interval", 1.0)) if frames else 1.0
+
+            t_o1 = perf_counter()
+            try:
+                ocr_results = _run_ocr_subset(
+                    frames,
+                    frames_dir / "stage1_manifest.json",
+                    video_dir / "ocr_stage1",
+                )
+            except Exception as exc:
+                errors["ocr_stage1"] = str(exc)
+                logger.warning("[%s] Stage 1 OCR failed: %s", video_id, exc)
+            timings["ocr_stage1_time_sec"] = round(perf_counter() - t_o1, 3)
+            timings["ocr_frames_processed"] = len(frames)
 
             try:
                 get_text_data, gt_sec = gt_fut.result()
@@ -452,145 +544,43 @@ def _extract_ephemeral_sync(req: ExtractRequest) -> dict[str, Any]:
                 errors["get_text"] = str(exc)
                 logger.warning("[%s] GetText failed, continuing: %s", video_id, exc)
 
-        duration_sec, file_size_mb = _probe_video_meta(video_path)
-
-        # Frame extraction (shared between Stage 1 and Stage 2)
-        t_fe = perf_counter()
-        frames = extract_frames(
-            video_path=video_path,
-            output_dir=frames_dir,
-            interval_seconds=req.interval_seconds,
-            min_scene_diff=req.min_scene_diff,
+        extracted_record = build_extracted_record(
+            video_id=video_id,
+            video_url=req.url,
+            get_text_data=get_text_data,
+            stt_result=None,
+            ocr_results=ocr_results,
+            errors=errors,
         )
-        timings["frame_extract_time_sec"] = round(perf_counter() - t_fe, 3)
-        timings["sampled_frames_count"] = len(frames)
+        t_inf = perf_counter()
+        pred = predict_from_record(
+            extracted_record,
+            model_path=DEFAULT_MODEL_PATH,
+            record_path=record_path,
+        )
+        timings["inference_time_sec"] = round(perf_counter() - t_inf, 3)
 
-        stage_used = "stage2_full"
-        pred: dict[str, Any] | None = None
-        extracted_record: dict[str, Any] | None = None
+        triggers = ["full_mode_requested"] if req.mode == "full" else _stage2_trigger_reasons(
+            pred, extracted_record, req.early_exit_confidence
+        )
+        timings["stage2_triggers"] = triggers
 
-        if req.mode == "early_exit":
-            s1_frames, s2_frames = _select_stage1_frames(frames)
-            t_o1 = perf_counter()
-            try:
-                ocr_results = _run_ocr_subset(
-                    s1_frames,
-                    frames_dir / "stage1_manifest.json",
-                    video_dir / "ocr_stage1",
-                )
-            except Exception as exc:
-                errors["ocr_stage1"] = str(exc)
-                logger.warning("[%s] Stage 1 OCR failed: %s", video_id, exc)
-            timings["ocr_stage1_time_sec"] = round(perf_counter() - t_o1, 3)
-            timings["ocr_frames_processed"] = len(s1_frames)
-
-            extracted_record = build_extracted_record(
-                video_id=video_id,
-                video_url=req.url,
-                get_text_data=get_text_data,
-                stt_result=None,
-                ocr_results=ocr_results,
-                errors=errors,
-            )
-            t_inf = perf_counter()
-            pred = predict_from_record(
-                extracted_record,
-                model_path=DEFAULT_MODEL_PATH,
-                record_path=record_path,
-            )
-            timings["inference_time_sec"] = round(perf_counter() - t_inf, 3)
-
-            if _should_early_exit(pred, req.early_exit_confidence):
-                stage_used = "stage1_early_exit"
-            else:
-                # Stage 2: run STT and remaining-frame OCR in parallel
-                with ThreadPoolExecutor(max_workers=2) as pool:
-                    stt_fut = pool.submit(
-                        _timed_call,
-                        transcribe_video,
-                        video_path=video_path,
-                        output_dir=video_dir / "stt",
-                        video_id=video_id,
-                        device=AI_DEVICE,
-                        align=False,
-                    )
-                    o2_fut = pool.submit(
-                        _timed_call,
-                        _run_ocr_subset,
-                        s2_frames,
-                        frames_dir / "stage2_manifest.json",
-                        video_dir / "ocr_stage2",
-                    )
-
-                    try:
-                        stt_result, stt_sec = stt_fut.result()
-                        timings["stt_time_sec"] = stt_sec
-                    except Exception as exc:
-                        errors["stt"] = str(exc)
-                        logger.warning("[%s] Stage 2 STT failed: %s", video_id, exc)
-
-                    try:
-                        ocr_s2, o2_sec = o2_fut.result()
-                        timings["ocr_stage2_time_sec"] = o2_sec
-                        ocr_results = sorted(
-                            ocr_results + ocr_s2,
-                            key=lambda it: float(it.get("timestamp_seconds") or 0.0),
-                        )
-                        timings["ocr_frames_processed"] = len(frames)
-                    except Exception as exc:
-                        errors["ocr_stage2"] = str(exc)
-                        logger.warning("[%s] Stage 2 OCR failed: %s", video_id, exc)
-
-                extracted_record = build_extracted_record(
-                    video_id=video_id,
-                    video_url=req.url,
-                    get_text_data=get_text_data,
-                    stt_result=stt_result,
-                    ocr_results=ocr_results,
-                    errors=errors,
-                )
-                t_inf2 = perf_counter()
-                pred = predict_from_record(
-                    extracted_record,
-                    model_path=DEFAULT_MODEL_PATH,
-                    record_path=record_path,
-                )
-                timings["inference_time_sec"] = round(perf_counter() - t_inf2, 3)
-                stage_used = "stage2_full"
+        if not triggers:
+            stage_used = "stage1_early_exit"
         else:
-            # Full mode: run STT + full OCR in parallel directly
-            with ThreadPoolExecutor(max_workers=2) as pool:
-                stt_fut = pool.submit(
-                    _timed_call,
-                    transcribe_video,
+            t_stt = perf_counter()
+            try:
+                stt_result = transcribe_video(
                     video_path=video_path,
                     output_dir=video_dir / "stt",
                     video_id=video_id,
                     device=AI_DEVICE,
                     align=False,
                 )
-                ocr_fut = pool.submit(
-                    _timed_call,
-                    _run_ocr_subset,
-                    frames,
-                    frames_dir / "frames_manifest.json",
-                    video_dir,
-                )
-
-                try:
-                    stt_result, stt_sec = stt_fut.result()
-                    timings["stt_time_sec"] = stt_sec
-                except Exception as exc:
-                    errors["stt"] = str(exc)
-                    logger.warning("[%s] STT failed: %s", video_id, exc)
-
-                try:
-                    ocr_results, o_sec = ocr_fut.result()
-                    timings["ocr_stage2_time_sec"] = o_sec
-                    timings["ocr_frames_processed"] = len(frames)
-                except Exception as exc:
-                    errors["ocr"] = str(exc)
-                    logger.warning("[%s] OCR failed: %s", video_id, exc)
+            except Exception as exc:
+                errors["stt"] = str(exc)
+                logger.warning("[%s] Stage 2 STT failed: %s", video_id, exc)
+            timings["stt_time_sec"] = round(perf_counter() - t_stt, 3)
 
             extracted_record = build_extracted_record(
                 video_id=video_id,
@@ -600,18 +590,67 @@ def _extract_ephemeral_sync(req: ExtractRequest) -> dict[str, Any]:
                 ocr_results=ocr_results,
                 errors=errors,
             )
-            t_inf = perf_counter()
+            t_inf2 = perf_counter()
             pred = predict_from_record(
                 extracted_record,
                 model_path=DEFAULT_MODEL_PATH,
                 record_path=record_path,
             )
-            timings["inference_time_sec"] = round(perf_counter() - t_inf, 3)
+            timings["inference_time_sec"] = round(perf_counter() - t_inf2, 3)
+
+            if _needs_micro_ocr(pred, sampling_interval):
+                hotspot_windows = _extract_stt_hotspot_windows(stt_result)
+                if hotspot_windows:
+                    existing_ts = {float(fr.get("timestamp_seconds") or 0.0) for fr in frames}
+                    t_o2 = perf_counter()
+                    try:
+                        micro_frames = extract_frames_in_windows(
+                            video_path=video_path,
+                            output_dir=frames_dir / "micro",
+                            windows=hotspot_windows,
+                            interval_seconds=0.5,
+                            min_scene_diff=6.0,
+                            max_frames=10,
+                            existing_timestamps=existing_ts,
+                        )
+                        if micro_frames:
+                            micro_ocr = _run_ocr_subset(
+                                micro_frames,
+                                frames_dir / "micro_manifest.json",
+                                video_dir / "ocr_micro",
+                            )
+                            ocr_results = sorted(
+                                ocr_results + micro_ocr,
+                                key=lambda it: float(it.get("timestamp_seconds") or 0.0),
+                            )
+                            timings["micro_ocr_frames_processed"] = len(micro_frames)
+                            timings["ocr_frames_processed"] = len(ocr_results)
+
+                            extracted_record = build_extracted_record(
+                                video_id=video_id,
+                                video_url=req.url,
+                                get_text_data=get_text_data,
+                                stt_result=stt_result,
+                                ocr_results=ocr_results,
+                                errors=errors,
+                            )
+                            t_inf3 = perf_counter()
+                            pred = predict_from_record(
+                                extracted_record,
+                                model_path=DEFAULT_MODEL_PATH,
+                                record_path=record_path,
+                            )
+                            timings["inference_time_sec"] = round(perf_counter() - t_inf3, 3)
+                    except Exception as exc:
+                        errors["micro_ocr"] = str(exc)
+                        logger.warning("[%s] Stage 2 Micro-OCR failed: %s", video_id, exc)
+                    timings["ocr_stage2_time_sec"] = round(perf_counter() - t_o2, 3)
+
             stage_used = "stage2_full"
 
         timings["total_time_sec"] = round(perf_counter() - t_total, 3)
 
-        response = _build_api_response(
+        return _build_api_response(
             video_id=video_id,
             source_url=req.url,
             record=extracted_record,
@@ -624,7 +663,6 @@ def _extract_ephemeral_sync(req: ExtractRequest) -> dict[str, Any]:
             ocr_results=ocr_results,
             use_part2_fallback=req.use_part2_fallback,
         )
-        return response
     finally:
         shutil.rmtree(tmp_root, ignore_errors=True)
 
@@ -641,6 +679,8 @@ def health_check() -> dict[str, Any]:
         "model_name": bundle.get("model_name"),
         "threshold": float(bundle.get("threshold", 0.45)),
         "uses_semantic": bool(bundle.get("uses_semantic", False)),
+        "device": AI_DEVICE,
+        "runtime_models": _RUNTIME_MODEL_STATUS,
         "part2_visual_enabled": bool(part2_url),
         "endpoints": ["GET /health", "POST /api/v1/extract", "POST /api/v1/predict-record"],
     }
@@ -670,7 +710,6 @@ async def extract_endpoint(req: ExtractRequest) -> dict[str, Any]:
 
 @app.post("/api/v1/predict-record")
 def predict_record_endpoint(req: PredictRecordRequest) -> dict[str, Any]:
-    """Run Part 1 candidate extraction + trained classifier directly on a pre-extracted record."""
     t0 = perf_counter()
     pred = predict_from_record(
         req.record,

@@ -1,4 +1,4 @@
-﻿import argparse
+import argparse
 import json
 import os
 import re
@@ -667,7 +667,7 @@ def get_comments_batch(page, video_id, cursor=0, seen_ids=None):
 
     return comments, next_cursor, has_more
 
-def get_replies(page, video_id, comment):
+def get_replies(page, video_id, comment, max_replies=20):
     """Fetch ALL replies for a comment (no cap). Paginate until has_more=False."""
     comment_id = extract_comment_id(comment)
 
@@ -683,6 +683,8 @@ def get_replies(page, video_id, comment):
     cursor = 0
 
     while True:
+        if max_replies > 0 and len(replies) >= max_replies:
+            break
         params = {
             "aid": "1988",
             "item_id": video_id,
@@ -714,6 +716,11 @@ def get_replies(page, video_id, comment):
                 continue
             seen_ids.add(reply_id)
             replies.append(reply)
+            if max_replies > 0 and len(replies) >= max_replies:
+                break
+
+        if max_replies > 0 and len(replies) >= max_replies:
+            break
 
         if not bool(data.get("has_more", False)):
             break
@@ -789,6 +796,7 @@ def analyze_comments_with_model(
     start_index=1,
     address_count=0,
     seen_address_texts=None,
+    max_replies=20,
 ):
     """Phan loai comment va lay reply cua cac thread lien quan."""
     if seen_address_texts is None:
@@ -811,7 +819,7 @@ def analyze_comments_with_model(
         raw_replies = []
 
         if related:
-            replies = get_replies(page, video_id, comment)
+            replies = get_replies(page, video_id, comment, max_replies=max_replies)
             raw_replies = replies
 
             for reply in replies:
@@ -1082,6 +1090,28 @@ def main():
         default="comments",
         help="Output directory (default: comments)",
     )
+    parser.add_argument(
+        "--max-comments",
+        type=int,
+        default=100,
+        help="Max top-level comments to fetch (0 = unlimited)",
+    )
+    parser.add_argument(
+        "--max-replies",
+        type=int,
+        default=20,
+        help="Max replies per comment (0 = unlimited)",
+    )
+    parser.add_argument(
+        "--skip-geocode",
+        action="store_true",
+        help="Skip external Nominatim geocoding",
+    )
+    parser.add_argument(
+        "--skip-model-server",
+        action="store_true",
+        help="Skip local location_filter model server check",
+    )
 
     args = parser.parse_args()
 
@@ -1105,22 +1135,24 @@ def main():
     else:
         print("\n[0/6] Video download: DISABLED")
 
-    print("\n[1/6] Checking location model server...")
     session = requests.Session()
-    model_available = True
-    model_status = "available"
-
-    try:
-        server_info = check_model_server(session)
-        print(
-            "Model server: "
-            f"{server_info.get('model')} ({server_info.get('device')})"
-        )
-    except RuntimeError as exc:
+    if args.skip_model_server:
         model_available = False
-        model_status = "unavailable"
-        print(f"[WARN] {exc}")
-        print("Will collect raw comments without filtering.")
+        model_status = "skipped"
+    else:
+        model_available = True
+        model_status = "available"
+        try:
+            server_info = check_model_server(session)
+            print(
+                "Model server: "
+                f"{server_info.get('model')} ({server_info.get('device')})"
+            )
+        except RuntimeError as exc:
+            model_available = False
+            model_status = "unavailable"
+            print(f"[WARN] {exc}")
+            print("Will collect raw comments without filtering.")
 
     print("\n[2/6] Opening TikTok...")
     print(f"Video ID: {video_id}")
@@ -1229,13 +1261,16 @@ def main():
 
                 print("  â†’ Geocoding location...")
 
-                geocoding_result = geocode_place(
-                    name=place_details.get("name"),
-                    address=place_details.get("address"),
-                    area=area,
-                    city=city,
-                    country=country,
-                )
+                if args.skip_geocode:
+                    geocoding_result = {}
+                else:
+                    geocoding_result = geocode_place(
+                        name=place_details.get("name"),
+                        address=place_details.get("address"),
+                        area=area,
+                        city=city,
+                        country=country,
+                    )
 
                 place_details["geocoding"] = geocoding_result
                 detailed_places.append(place_details)
@@ -1275,6 +1310,8 @@ def main():
             batch_num = 0
 
             while has_more:
+                if args.max_comments > 0 and total_retrieved >= args.max_comments:
+                    break
                 batch_num += 1
                 comments_batch, next_cursor, has_more = get_comments_batch(
                     page,
@@ -1284,6 +1321,9 @@ def main():
                 )
 
                 if comments_batch:
+                    if args.max_comments > 0:
+                        remaining = args.max_comments - total_retrieved
+                        comments_batch = comments_batch[:remaining]
                     raw_comments.extend(comments_batch)
                     total_retrieved += len(comments_batch)
                     print(
@@ -1301,9 +1341,13 @@ def main():
                                 start_index=total_retrieved - len(comments_batch) + 1,
                                 address_count=address_count,
                                 seen_address_texts=seen_address_texts,
+                                max_replies=args.max_replies,
                             )
                         )
                         analyzed_threads.extend(batch_threads)
+
+                if args.max_comments > 0 and total_retrieved >= args.max_comments:
+                    break
 
                 if next_cursor == cursor:
                     break
