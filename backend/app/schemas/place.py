@@ -108,3 +108,29 @@ class ReverseGeocodeResponse(BaseModel):
     street: str | None = None
     district: str | None = None
     city: str | None = None
+
+
+class VisualSearchPlaceItem(BaseModel):
+    place_id: str | None = None
+    group_id: str
+    name: str
+    address: str | None = None
+    latitude: float | None = None
+    longitude: float | None = None
+    category: str | None = "Quán ăn"
+    video_url: str | None = None
+    platform_video_id: str | None = None
+    thumbnail_url: str | None = None
+    mp4_url: str | None = None
+    video_count: int = 1
+    probability: float | None = None
+    rank: int | None = None
+
+
+class VisualSearchResponse(BaseModel):
+    decision: str
+    probability: float | None = None
+    threshold: float | None = None
+    latency_ms: int | None = None
+    matched_place: VisualSearchPlaceItem | None = None
+    similar_places: list[VisualSearchPlaceItem] = []

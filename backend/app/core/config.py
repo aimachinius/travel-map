@@ -31,9 +31,13 @@ class Settings(BaseSettings):
     # Redis Queue & Cache
     REDIS_URL: str = "redis://127.0.0.1:6379/0"
 
-    # External AI Service
+    # External AI Service (Module 1: OCR + STT)
     AI_SERVER_EXTRACT_URL: str = "http://mock-ai:8001/api/v1/extract"
     AI_REQUEST_TIMEOUT: int = 180
+
+    # External AI Service (Module 2: Open-Set Visual Place Recognition - VPR)
+    VPR_SERVICE_URL: str = ""
+    VPR_TIMEOUT_SECONDS: int = 120
 
     # CORS & Feature Flags
     CORS_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:8081,http://127.0.0.1:8081"

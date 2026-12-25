@@ -1,18 +1,23 @@
 import asyncio
 import logging
+from pathlib import Path
 import time
 from uuid import UUID
 
 import httpx
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, UploadFile, status
+from geoalchemy2.elements import WKTElement
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_optional_current_user
+from app.api.deps import get_current_user, get_optional_current_user
 from app.core.config import settings
 from app.core.rate_limit import rate_limit
-from app.db.session import get_db
+from app.db.session import SessionLocal, get_db
+from app.models.place import Place
 from app.models.user import User
 from app.models.video import Video
+from app.models.video_place_match import VideoPlaceMatch
 from app.schemas.place import (
     GeocodeCandidate,
     HotPlaceResponse,
@@ -20,9 +25,14 @@ from app.schemas.place import (
     PlaceResponse,
     PlaceVideoMatchItem,
     ReverseGeocodeResponse,
+    VisualSearchPlaceItem,
+    VisualSearchResponse,
 )
+from app.services.analysis_service import _find_existing_place, _geocode_name_and_address
 from app.services.geocoding_service import ArcGISGeocoder
 from app.services.place_service import PlaceService
+from app.services.video_service import extract_video_info
+from app.services.vpr_service import MAX_VPR_UPLOAD_BYTES, VprService, VprServiceError
 
 logger = logging.getLogger(__name__)
 
@@ -130,11 +140,17 @@ _TIKTOK_FETCH_LOCK = asyncio.Lock()
 _LAST_TIKWM_TS = 0.0
 
 
-def _cache_set_tiktok_media(clean_url: str, data: dict[str, str | None]) -> None:
+def _cache_set_tiktok_media(
+    clean_url: str,
+    data: dict[str, str | None],
+    ttl_sec: float | None = None,
+) -> None:
     if len(_TIKTOK_MEDIA_CACHE) >= _TIKTOK_MEDIA_CACHE_MAX and clean_url not in _TIKTOK_MEDIA_CACHE:
         oldest_key = min(_TIKTOK_MEDIA_CACHE.items(), key=lambda kv: kv[1][0])[0]
         _TIKTOK_MEDIA_CACHE.pop(oldest_key, None)
-    _TIKTOK_MEDIA_CACHE[clean_url] = (time.time(), data)
+    now = time.time()
+    stored_ts = now if ttl_sec is None else (now - _TIKTOK_MEDIA_TTL_SEC + ttl_sec)
+    _TIKTOK_MEDIA_CACHE[clean_url] = (stored_ts, data)
 
 
 async def _warm_tiktok_media_background(video_urls: list[str]) -> None:
@@ -220,9 +236,11 @@ async def _fetch_tiktok_media(client: httpx.AsyncClient, video_url: str) -> dict
             except Exception:
                 pass
 
-        # Chỉ lưu cache 6 giờ khi lấy được mp4 thành công (nếu thiếu mp4 để lần sau tự thử lại)
+        # Lưu cache 6 giờ khi lấy được mp4; nếu thất bại thì negative-cache 5 phút để không chặn mọi request sau
         if result.get("play"):
             _cache_set_tiktok_media(clean_url, result)
+        else:
+            _cache_set_tiktok_media(clean_url, result, ttl_sec=300)
 
     return result
 
@@ -325,10 +343,10 @@ async def get_hot_places(
         else:
             uncached_indices.append(idx)
 
-    # Giới hạn tối đa 4 live fetch mỗi request để tránh treo 23-60s khi cold start;
-    # các quán còn lại được làm ấm cache ngay ở nền bằng BackgroundTasks.
-    live_batch = uncached_indices[:4]
-    bg_urls = [str(items[i]["video_url"]) for i in uncached_indices[4:]]
+    # Chỉ fetch đồng bộ tối đa 1 video đầu tiên để /places/hot phản hồi < 1.5s;
+    # toàn bộ quán còn lại được làm ấm cache ngay ở nền bằng BackgroundTasks.
+    live_batch = uncached_indices[:1]
+    bg_urls = [str(items[i]["video_url"]) for i in uncached_indices[1:]]
 
     if live_batch:
         covers_to_persist: dict[str, tuple[str, str | None]] = {}
@@ -364,6 +382,303 @@ async def get_hot_places(
         background_tasks.add_task(_warm_tiktok_media_background, bg_urls)
 
     return items
+
+
+async def _read_upload_limited(upload: UploadFile, remaining_bytes: int) -> bytes:
+    """Đọc tệp tải lên theo từng chunk 1 MB, chặn ngay nếu tổng dung lượng vượt 100 MB."""
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        chunk = await upload.read(1024 * 1024)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > remaining_bytes:
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail="Tổng dung lượng tệp tải lên vượt quá giới hạn 100 MB.",
+            )
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def _get_cached_tiktok_media(url: str | None) -> tuple[str | None, str | None]:
+    """Lấy nhanh (mp4_url, cover_url) từ RAM cache nếu đã có (0ms, không gọi mạng)."""
+    if not url or "tiktok.com" not in url:
+        return None, None
+    clean_url = url.split("?")[0].strip()
+    cached = _TIKTOK_MEDIA_CACHE.get(clean_url)
+    if cached and (time.time() - cached[0]) < _TIKTOK_MEDIA_TTL_SEC:
+        media = cached[1]
+        return media.get("play"), media.get("cover")
+    return None, None
+
+
+def _safe_extract_video_id(url: str | None) -> str | None:
+    if not url:
+        return None
+    try:
+        _, vid = extract_video_info(url)
+        return vid
+    except ValueError:
+        return None
+
+
+def _lookup_place_for_vpr(
+    db: Session,
+    group_id: str | None,
+    venue_name: str | None,
+    address: str | None,
+) -> Place | None:
+    parsed_uuid = VprService.try_parse_uuid(group_id)
+    if parsed_uuid:
+        place = db.get(Place, parsed_uuid)
+        if place and place.is_active:
+            return place
+    if venue_name:
+        return _find_existing_place(db, venue_name, address or "")
+    return None
+
+
+def _get_place_video_meta(db: Session, place_id: UUID) -> tuple[str | None, str | None, str | None, int]:
+    """Lấy (video_url, platform_video_id, thumbnail_url, video_count) cho 1 Place trên PostGIS."""
+    count = int(
+        db.scalar(
+            select(func.count(func.distinct(VideoPlaceMatch.video_id))).where(
+                VideoPlaceMatch.place_id == place_id
+            )
+        )
+        or 0
+    )
+    row = db.execute(
+        select(Video.video_url, Video.platform_video_id, Video.thumbnail_url)
+        .join(VideoPlaceMatch, VideoPlaceMatch.video_id == Video.id)
+        .where(VideoPlaceMatch.place_id == place_id)
+        .order_by(Video.created_at.desc())
+        .limit(1)
+    ).first()
+    if row:
+        return row.video_url, row.platform_video_id, row.thumbnail_url, max(1, count)
+    return None, None, None, max(1, count)
+
+
+@router.post(
+    "/visual-search",
+    response_model=VisualSearchResponse,
+    summary="Tìm kiếm quán ăn bằng tệp video hoặc nhiều hình ảnh không gian (AI Module 2 - VPR)",
+    dependencies=[Depends(rate_limit("visual_search", max_requests=10, window_seconds=60, by_user=True))],
+)
+async def visual_search_places(
+    file: UploadFile | None = File(default=None, description="1 tệp video quay không gian quán (<= 100 MB)"),
+    images: list[UploadFile] | None = File(default=None, description="1..N ảnh chụp không gian quán (tổng <= 100 MB)"),
+    top_m: int = Form(default=15, ge=1, le=30),
+    current_user: User = Depends(get_current_user),
+):
+    del current_user  # đã xác thực đăng nhập qua Depends(get_current_user)
+    if not VprService.is_configured():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Tính năng tìm bằng hình ảnh tạm thời chưa sẵn sàng. Thử lại sau ít phút.",
+        )
+
+    valid_images = [img for img in (images or []) if img and img.filename]
+    has_video = bool(file and file.filename)
+    if has_video and valid_images:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Vui lòng chỉ tải lên 1 tệp video HOẶC ảnh chụp, không chọn trộn cả hai.",
+        )
+    if not has_video and not valid_images:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Vui lòng chọn ít nhất 1 ảnh hoặc 1 tệp video để tìm kiếm.",
+        )
+
+    remaining = MAX_VPR_UPLOAD_BYTES
+    video_tuple: tuple[str, bytes, str] | None = None
+    image_tuples: list[tuple[str, bytes, str]] | None = None
+
+    try:
+        if has_video and file:
+            safe_name = Path(file.filename or "upload.mp4").name or "upload.mp4"
+            VprService.validate_extension(safe_name, "video")
+            raw = await _read_upload_limited(file, remaining)
+            if not raw:
+                raise HTTPException(status_code=400, detail="Tệp video rỗng.")
+            video_tuple = (safe_name, raw, file.content_type or "video/mp4")
+        else:
+            image_tuples = []
+            for img in valid_images[:12]:
+                safe_name = Path(img.filename or "photo.jpg").name or "photo.jpg"
+                VprService.validate_extension(safe_name, "image")
+                raw = await _read_upload_limited(img, remaining)
+                remaining -= len(raw)
+                if raw:
+                    image_tuples.append((safe_name, raw, img.content_type or "image/jpeg"))
+            if not image_tuples:
+                raise HTTPException(status_code=400, detail="Không đọc được dữ liệu ảnh tải lên.")
+
+        # Gọi VPR Server hoàn toàn NGOÀI DB session (tránh giữ kết nối PostgreSQL suốt 120s)
+        vpr_res = await VprService.query_by_media(
+            video_file=video_tuple,
+            image_files=image_tuples,
+            top_m=top_m,
+        )
+    except VprServiceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+
+    decision = str(vpr_res.get("decision") or "NEW_PLACE")
+    probability = vpr_res.get("probability")
+    threshold = vpr_res.get("threshold")
+    latency_ms = vpr_res.get("latency_ms")
+
+    matched_item: VisualSearchPlaceItem | None = None
+    similar_items: list[VisualSearchPlaceItem] = []
+    need_geo_indices: list[tuple[int, str, str]] = []
+
+    # Chỉ mở DB session ngắn sau khi VPR đã trả kết quả
+    with SessionLocal() as db:
+        # 1. Làm giàu tọa độ PostGIS cho quán khớp chính xác (MATCHED)
+        if decision == "MATCHED":
+            pred_group_id = str(vpr_res.get("predicted_group_id") or "")
+            pred_name = str(vpr_res.get("predicted_venue_name") or "").strip()
+            pred_addr = str(vpr_res.get("predicted_address") or "").strip()
+            best_url = vpr_res.get("best_video_url")
+
+            place = _lookup_place_for_vpr(db, pred_group_id, pred_name, pred_addr)
+            if place is None and pred_name:
+                lat, lon, norm_addr = await _geocode_name_and_address(pred_name, pred_addr)
+                if lat is not None and lon is not None:
+                    place = Place(
+                        name=pred_name,
+                        address=pred_addr,
+                        normalized_address=norm_addr or pred_addr or None,
+                        location=WKTElement(f"POINT({lon} {lat})", srid=4326),
+                        latitude=lat,
+                        longitude=lon,
+                        category="Quán ăn",
+                        source="vpr_seed",
+                    )
+                    db.add(place)
+                    db.commit()
+                    db.refresh(place)
+
+            if place is not None:
+                v_url, p_vid, thumb, v_cnt = _get_place_video_meta(db, place.id)
+                effective_url = v_url or best_url
+                effective_pvid = p_vid or _safe_extract_video_id(effective_url)
+                cached_mp4, cached_cover = _get_cached_tiktok_media(effective_url)
+                matched_item = VisualSearchPlaceItem(
+                    place_id=str(place.id),
+                    group_id=pred_group_id or str(place.id),
+                    name=place.name,
+                    address=place.normalized_address or place.address,
+                    latitude=place.latitude,
+                    longitude=place.longitude,
+                    category=place.category or "Quán ăn",
+                    video_url=effective_url,
+                    platform_video_id=effective_pvid,
+                    thumbnail_url=thumb or cached_cover,
+                    mp4_url=cached_mp4,
+                    video_count=v_cnt,
+                    probability=probability,
+                    rank=1,
+                )
+            elif pred_name:
+                matched_item = VisualSearchPlaceItem(
+                    place_id=None,
+                    group_id=pred_group_id,
+                    name=pred_name,
+                    address=pred_addr or None,
+                    video_url=best_url,
+                    platform_video_id=_safe_extract_video_id(best_url),
+                    probability=probability,
+                    rank=1,
+                )
+
+        # 2. Làm giàu danh sách quán không gian tương đồng (khử trùng theo group_id, tối đa 10 quán)
+        seen_groups: set[str] = set()
+        raw_similar = vpr_res.get("similar_videos") or []
+
+        for row in raw_similar:
+            if not isinstance(row, dict):
+                continue
+            gid = str(row.get("group_id") or "").strip()
+            vname = str(row.get("venue_name") or "").strip()
+            vaddr = str(row.get("address") or "").strip()
+            dedupe_key = gid or vname.lower()
+            if not dedupe_key or dedupe_key in seen_groups:
+                continue
+            seen_groups.add(dedupe_key)
+
+            place = _lookup_place_for_vpr(db, gid, vname, vaddr)
+            row_url = row.get("video_url")
+            if place is not None:
+                v_url, p_vid, thumb, v_cnt = _get_place_video_meta(db, place.id)
+                eff_url = v_url or row_url
+                cached_mp4, cached_cover = _get_cached_tiktok_media(eff_url)
+                similar_items.append(
+                    VisualSearchPlaceItem(
+                        place_id=str(place.id),
+                        group_id=gid or str(place.id),
+                        name=place.name,
+                        address=place.normalized_address or place.address,
+                        latitude=place.latitude,
+                        longitude=place.longitude,
+                        category=place.category or "Quán ăn",
+                        video_url=eff_url,
+                        platform_video_id=p_vid or _safe_extract_video_id(eff_url),
+                        thumbnail_url=thumb or cached_cover,
+                        mp4_url=cached_mp4,
+                        video_count=v_cnt,
+                        probability=row.get("probability"),
+                        rank=row.get("rank"),
+                    )
+                )
+            elif vname:
+                idx = len(similar_items)
+                similar_items.append(
+                    VisualSearchPlaceItem(
+                        place_id=None,
+                        group_id=gid,
+                        name=vname,
+                        address=vaddr or None,
+                        video_url=row_url,
+                        platform_video_id=_safe_extract_video_id(row_url),
+                        probability=row.get("probability"),
+                        rank=row.get("rank"),
+                    )
+                )
+                if decision == "NEW_PLACE" and len(need_geo_indices) < 3:
+                    need_geo_indices.append((idx, vname, vaddr))
+
+            if len(similar_items) >= 10:
+                break
+
+    # Khi NEW_PLACE, geocode song song tối đa 3 quán gợi ý đầu tiên chưa có trên PostGIS để vẽ ghim lên bản đồ
+    if need_geo_indices:
+        geo_results = await asyncio.gather(
+            *[_geocode_name_and_address(vn, va) for _, vn, va in need_geo_indices],
+            return_exceptions=True,
+        )
+        for (idx, _, _), gres in zip(need_geo_indices, geo_results):
+            if isinstance(gres, Exception):
+                continue
+            glat, glon, gnorm = gres
+            if glat is not None and glon is not None:
+                similar_items[idx].latitude = glat
+                similar_items[idx].longitude = glon
+                if gnorm and not similar_items[idx].address:
+                    similar_items[idx].address = gnorm
+
+    return VisualSearchResponse(
+        decision=decision,
+        probability=probability,
+        threshold=threshold,
+        latency_ms=latency_ms,
+        matched_place=matched_item,
+        similar_places=similar_items,
+    )
 
 
 @router.get(

@@ -20,6 +20,7 @@ import type {
   VideoResponse,
   VideoSubmitRequest,
   VideoSubmitResponse,
+  VisualSearchResponse,
 } from '../types/api'
 
 // Re-export toàn bộ kiểu dữ liệu để dễ dàng import từ '@services/api'
@@ -425,6 +426,46 @@ export const placesApi = {
       { method: 'GET', signal },
       { lat, lon },
     )
+  },
+
+  /** Tìm quán ăn bằng 1 tệp video hoặc 1..N ảnh chụp không gian quán (AI Module 2 - VPR) */
+  async visualSearch(
+    files: File[],
+    topM = 15,
+    externalSignal?: AbortSignal,
+  ): Promise<VisualSearchResponse> {
+    const formData = new FormData()
+    formData.append('top_m', String(topM))
+
+    const isVideoFile = (f: File) =>
+      f.type.startsWith('video/') || /\.(mp4|mov|mkv|webm|avi)$/i.test(f.name)
+    const isVideo = files.length === 1 && isVideoFile(files[0])
+    if (isVideo) {
+      formData.append('file', files[0])
+    } else {
+      files.forEach((f) => formData.append('images', f))
+    }
+
+    const controller = new AbortController()
+    const onExternalAbort = () => controller.abort()
+    if (externalSignal) {
+      if (externalSignal.aborted) {
+        controller.abort()
+      } else {
+        externalSignal.addEventListener('abort', onExternalAbort, { once: true })
+      }
+    }
+    const timeoutId = setTimeout(() => controller.abort(), 125000)
+    try {
+      return await request<VisualSearchResponse>('/api/v1/places/visual-search', {
+        method: 'POST',
+        body: formData,
+        signal: controller.signal,
+      })
+    } finally {
+      clearTimeout(timeoutId)
+      externalSignal?.removeEventListener('abort', onExternalAbort)
+    }
   },
 }
 

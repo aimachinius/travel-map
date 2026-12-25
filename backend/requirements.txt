@@ -19,3 +19,4 @@ pyjwt>=2.8.0
 pwdlib[argon2]>=0.2.0
 passlib[bcrypt]>=1.7.4
 email-validator>=2.1.0
+python-multipart>=0.0.9

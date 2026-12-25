@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import type { LocationHub } from './geoUtils'
 import { POPULAR_HUBS, RADIUS_OPTIONS } from './geoUtils'
+import SearchMediaPreview, { type VisualSearchQueryState } from './SearchMediaPreview'
 
 interface ControlsAreaProps {
   inputValue: string
@@ -20,6 +21,12 @@ interface ControlsAreaProps {
   onRequireLogin?: () => void
   activeSearchQuery?: string
   onClearSearch?: () => void
+  onVisualSearch?: (files: File[]) => void
+  isVisualSearching?: boolean
+  visualSearchState?: VisualSearchQueryState | null
+  onCancelVisualSearch?: () => void
+  onRetryVisualSearch?: () => void
+  onClearVisualSearch?: () => void
 }
 
 export default function ControlsArea({
@@ -40,11 +47,17 @@ export default function ControlsArea({
   onRequireLogin,
   activeSearchQuery = '',
   onClearSearch,
+  onVisualSearch,
+  isVisualSearching = false,
+  visualSearchState = null,
+  onCancelVisualSearch,
+  onRetryVisualSearch,
+  onClearVisualSearch,
 }: ControlsAreaProps) {
-  const [pasteNotice, setPasteNotice] = useState(false)
   const [isCollapsed, setIsCollapsed] = useState(false)
   const [openMenu, setOpenMenu] = useState<'hub' | 'radius' | null>(null)
   const menuWrapRef = useRef<HTMLDivElement>(null)
+  const visualFileInputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     if (!openMenu) return
@@ -70,19 +83,6 @@ export default function ControlsArea({
 
   const handleClear = () => {
     onInputChange('')
-  }
-
-  const handlePaste = async () => {
-    try {
-      const text = await navigator.clipboard.readText()
-      if (text) {
-        onInputChange(text.trim())
-        setPasteNotice(true)
-        setTimeout(() => setPasteNotice(false), 2000)
-      }
-    } catch (err) {
-      console.warn('Clipboard read error:', err)
-    }
   }
 
   // Nếu người dùng chọn thu gọn để ngắm trọn bản đồ rộng rãi
@@ -111,8 +111,17 @@ export default function ControlsArea({
 
   return (
     <section className="controls-area" aria-label="Khu vực điều khiển và khám phá">
-      {/* Thanh công cụ Khám phá Thông minh & Bộ lọc Bán kính */}
+      {/* Thanh công cụ Khám phá Thông minh & Bộ lọc Bán kính (gộp liền mạch với preview ảnh/video) */}
       <div className="discovery-filter-toolbar liquid-glass">
+        {visualSearchState && (
+          <SearchMediaPreview
+            state={visualSearchState}
+            onChangeMedia={() => visualFileInputRef.current?.click()}
+            onCancel={() => onCancelVisualSearch?.()}
+            onRetry={() => onRetryVisualSearch?.()}
+            onClear={() => onClearVisualSearch?.()}
+          />
+        )}
         {/* Hàng 1: Chuyển đổi chế độ (🔥 Nổi tiếng vs 📍 Quanh vị trí) + Nút Thu gọn */}
         <div className="filter-header-row">
           <div className="filter-mode-pills">
@@ -401,19 +410,61 @@ export default function ControlsArea({
             </button>
           )}
 
-          {isAuthenticated && (
-            <button
-              type="button"
-              className="paste-btn"
-              onClick={handlePaste}
-              title={pasteNotice ? 'Đã dán!' : 'Dán từ bộ nhớ tạm'}
-              aria-label="Dán liên kết"
-            >
-              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2">
-                <rect x="8" y="2" width="8" height="4" rx="1" ry="1" />
-                <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" />
-              </svg>
-            </button>
+          {onVisualSearch && (
+            <>
+              <input
+                ref={visualFileInputRef}
+                type="file"
+                accept="image/*,video/*"
+                multiple
+                style={{ display: 'none' }}
+                onChange={(e) => {
+                  const list = e.target.files ? Array.from(e.target.files) : []
+                  e.target.value = ''
+                  if (list.length > 0) {
+                    onVisualSearch(list)
+                  }
+                }}
+              />
+              <button
+                type="button"
+                className="paste-btn"
+                onClick={() => {
+                  if (!isAuthenticated) {
+                    onRequireLogin?.()
+                    return
+                  }
+                  visualFileInputRef.current?.click()
+                }}
+                title={
+                  isVisualSearching
+                    ? 'Đang tìm quán... (Nhấn để chọn ảnh/video khác)'
+                    : 'Chọn 1 video hoặc nhiều ảnh cùng quán'
+                }
+                aria-label="Tìm bằng ảnh hoặc video"
+                style={isVisualSearching ? { opacity: 0.7 } : undefined}
+              >
+                {isVisualSearching ? (
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2.2">
+                    <circle cx="12" cy="12" r="9" strokeDasharray="28 18" />
+                  </svg>
+                ) : (
+                  <svg
+                    viewBox="0 0 24 24"
+                    width="15"
+                    height="15"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
+                    <circle cx="12" cy="13" r="4" />
+                  </svg>
+                )}
+              </button>
+            </>
           )}
         </div>
 

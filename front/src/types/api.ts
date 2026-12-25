@@ -159,3 +159,33 @@ export interface HealthResponse {
   version: string
 }
 
+// ==========================================
+// 6. VISUAL SEARCH SCHEMAS (AI Module 2 - VPR)
+// ==========================================
+
+export interface VisualSearchPlaceItem {
+  place_id?: string | null
+  group_id: string
+  name: string
+  address?: string | null
+  latitude?: number | null
+  longitude?: number | null
+  category?: string | null
+  video_url?: string | null
+  platform_video_id?: string | null
+  thumbnail_url?: string | null
+  mp4_url?: string | null
+  video_count: number
+  probability?: number | null
+  rank?: number | null
+}
+
+export interface VisualSearchResponse {
+  decision: 'MATCHED' | 'NEW_PLACE' | string
+  probability?: number | null
+  threshold?: number | null
+  latency_ms?: number | null
+  matched_place?: VisualSearchPlaceItem | null
+  similar_places: VisualSearchPlaceItem[]
+}
+
