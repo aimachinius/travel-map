@@ -2,7 +2,6 @@ import type { DrawerMode } from './types'
 
 interface LeftFloatingDockProps {
   onOpenDrawer: (mode: DrawerMode) => void
-  savedCount?: number
 }
 
 export default function LeftFloatingDock({

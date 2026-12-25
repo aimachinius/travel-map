@@ -1,4 +1,3 @@
-import asyncio
 import logging
 from typing import Any
 from uuid import UUID
@@ -12,7 +11,6 @@ from app.models.saved_place import SavedPlace
 from app.models.saved_video import SavedVideo
 from app.models.video import Video
 from app.models.video_place_match import VideoPlaceMatch
-from app.services.discovery_service import DiscoveryService
 
 logger = logging.getLogger(__name__)
 

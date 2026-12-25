@@ -4,15 +4,15 @@ services:
     container_name: foodspot-db
     restart: unless-stopped
     environment:
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
-      POSTGRES_DB: foodspot_db
+      POSTGRES_USER: ${DB_USER:-postgres}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-postgres}
+      POSTGRES_DB: ${DB_NAME:-foodspot_db}
     ports:
       - "127.0.0.1:5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d foodspot_db"]
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-postgres} -d ${DB_NAME:-foodspot_db}"]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -38,23 +38,21 @@ services:
     ports:
       - "8000:8000"
     environment:
-      DB_USER: postgres
-      DB_PASSWORD: postgres
+      DB_USER: ${DB_USER:-postgres}
+      DB_PASSWORD: ${DB_PASSWORD:-postgres}
       DB_HOST: db
       DB_PORT: 5432
-      DB_NAME: foodspot_db
+      DB_NAME: ${DB_NAME:-foodspot_db}
       REDIS_URL: redis://redis:6379/0
-      JWT_SECRET_KEY: foodspot_dev_secret_key_change_in_production_2026
-      JWT_ALGORITHM: HS256
-      ACCESS_TOKEN_EXPIRE_MINUTES: 60
-      APP_NAME: Food Spot API
-      APP_ENV: development
-      CORS_ORIGINS: http://localhost:5173,http://127.0.0.1:5173
-      ENABLE_BACKGROUND_DISCOVERY: "false"
-      # AI_SERVER_EXTRACT_URL: http://mock-ai:8001/api/v1/extract
-      # Cloudflare Tunnel URL (nếu có AI server thật):
-      AI_SERVER_EXTRACT_URL: https://sagem-concern-founded-metres.trycloudflare.com/api/v1/extract
-      AI_REQUEST_TIMEOUT: 360
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-foodspot_dev_secret_key_change_in_production_2026}
+      JWT_ALGORITHM: ${JWT_ALGORITHM:-HS256}
+      ACCESS_TOKEN_EXPIRE_MINUTES: ${ACCESS_TOKEN_EXPIRE_MINUTES:-60}
+      APP_NAME: ${APP_NAME:-Food Spot API}
+      APP_ENV: ${APP_ENV:-development}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
+      ENABLE_BACKGROUND_DISCOVERY: ${ENABLE_BACKGROUND_DISCOVERY:-false}
+      AI_SERVER_EXTRACT_URL: ${AI_SERVER_EXTRACT_URL:-http://mock-ai:8001/api/v1/extract}
+      AI_REQUEST_TIMEOUT: ${AI_REQUEST_TIMEOUT:-360}
     depends_on:
       db:
         condition: service_healthy
@@ -76,14 +74,14 @@ services:
     container_name: foodspot-mock-ai
     restart: unless-stopped
     ports:
-      - "8001:8001"
+      - "127.0.0.1:8001:8001"
 
   front:
     build:
       context: ./front
       dockerfile: Dockerfile
       args:
-        VITE_API_BASE_URL: http://localhost:8000
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:8000}
     container_name: foodspot-front
     restart: unless-stopped
     ports:

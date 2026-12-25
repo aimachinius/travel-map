@@ -1698,7 +1698,6 @@ export default function LiquidGlassExperience({ isActive = true }: LiquidGlassEx
       {token && (
         <LeftFloatingDock
           onOpenDrawer={(mode) => setDrawerMode(mode)}
-          savedCount={savedSpots.length + savedPlaces.length}
         />
       )}
 
@@ -1710,7 +1709,6 @@ export default function LiquidGlassExperience({ isActive = true }: LiquidGlassEx
           savedSpots={savedSpots}
           savedPlaces={savedPlaces}
           onClose={() => setDrawerMode(null)}
-          onSelectPlaylistItem={(idx) => handleSelectMapPin(idx)}
           onSelectSavedSpot={handleSelectSavedSpot}
           onSelectSavedPlace={handleSelectSavedPlace}
           onUnsaveSpot={handleUnsaveSpot}

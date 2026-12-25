@@ -1,15 +1,9 @@
-from app.core.security import verify_password, create_access_token
-from app.schemas.auth import LoginRequest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from pwdlib import PasswordHash
-
+from app.core.security import create_access_token, password_hash, verify_password
 from app.models.user import User
-from app.schemas.auth import RegisterRequest
-
-
-password_hash = PasswordHash.recommended()
+from app.schemas.auth import LoginRequest, RegisterRequest
 
 
 def register_user(db: Session, data: RegisterRequest) -> User:

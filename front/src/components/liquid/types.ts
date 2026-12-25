@@ -41,7 +41,7 @@ export interface MapCity {
 
 export type EngineType = 'mp4' | 'v1' | 'v2'
 
-export type DrawerMode = 'saved-spots' | 'liked-videos' | 'liked-places' | 'history'
+export type DrawerMode = 'saved-spots' | 'history'
 
 export interface SavedFoodSpotItem {
   id: string

@@ -1,8 +1,15 @@
 from pathlib import Path
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 BASE_DIR = Path(__file__).resolve().parents[2]
+_INSECURE_DEFAULT_SECRETS = {
+    "",
+    "foodspot_dev_secret_key_change_in_production_2026",
+    "change_me_generate_a_strong_random_secret_key",
+    "secret",
+}
 
 
 class Settings(BaseSettings):
@@ -25,7 +32,7 @@ class Settings(BaseSettings):
     REDIS_URL: str = "redis://127.0.0.1:6379/0"
 
     # External AI Service
-    AI_SERVER_EXTRACT_URL: str = "https://excess-dom-upper-ranch.trycloudflare.com/api/v1/extract"
+    AI_SERVER_EXTRACT_URL: str = "http://mock-ai:8001/api/v1/extract"
     AI_REQUEST_TIMEOUT: int = 180
 
     # CORS & Feature Flags
@@ -35,6 +42,17 @@ class Settings(BaseSettings):
     # ArcGIS Geocoding Service
     ARCGIS_GEOCODE_URL: str = "https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates"
     ARCGIS_REVERSE_GEOCODE_URL: str = "https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/reverseGeocode"
+
+    @model_validator(mode="after")
+    def validate_production_secrets(self) -> "Settings":
+        if self.APP_ENV.lower() == "production":
+            if self.JWT_SECRET_KEY.strip() in _INSECURE_DEFAULT_SECRETS or len(self.JWT_SECRET_KEY.strip()) < 32:
+                raise ValueError(
+                    "JWT_SECRET_KEY không an toàn cho môi trường production (yêu cầu chuỗi ngẫu nhiên >= 32 ký tự)."
+                )
+            if self.DB_PASSWORD.strip() in {"", "postgres", "change_me_db_password"}:
+                raise ValueError("DB_PASSWORD không được để mặc định trong môi trường production.")
+        return self
 
     @property
     def database_url(self) -> str:
