@@ -60,6 +60,10 @@ export interface PlaceResponse {
   website_url: string | null
   platform_video_id?: string | null
   video_url?: string | null
+  author_name?: string | null
+  thumbnail_url?: string | null
+  mp4_url?: string | null
+  video_count?: number | null
   created_at: string
   updated_at: string
 }
@@ -95,11 +99,22 @@ export interface VideoResponse {
   created_at: string
 }
 
+export interface RestaurantSummary {
+  id: string
+  name: string
+  address?: string | null
+  latitude?: number | null
+  longitude?: number | null
+  category?: string | null
+}
+
 export interface VideoSubmitResponse {
   analysis_run_id: string
+  video_id: string
   submitted_url: string
   status: string
-  video: VideoResponse
+  cached: boolean
+  restaurant?: RestaurantSummary | null
   created_at: string
 }
 
@@ -109,6 +124,7 @@ export interface AnalysisStatusResponse {
   submitted_url: string
   status: string
   result_place_id: string | null
+  restaurant?: RestaurantSummary | null
   error_message: string | null
   started_at: string | null
   completed_at: string | null

@@ -8,7 +8,7 @@ services:
       POSTGRES_PASSWORD: postgres
       POSTGRES_DB: foodspot_db
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -22,7 +22,7 @@ services:
     container_name: foodspot-redis
     restart: unless-stopped
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -49,9 +49,12 @@ services:
       ACCESS_TOKEN_EXPIRE_MINUTES: 60
       APP_NAME: Food Spot API
       APP_ENV: development
+      CORS_ORIGINS: http://localhost:5173,http://127.0.0.1:5173
+      ENABLE_BACKGROUND_DISCOVERY: "false"
       # AI_SERVER_EXTRACT_URL: http://mock-ai:8001/api/v1/extract
       # Cloudflare Tunnel URL (nếu có AI server thật):
-      AI_SERVER_EXTRACT_URL: https://excess-dom-upper-ranch.trycloudflare.com/api/v1/extract
+      AI_SERVER_EXTRACT_URL: https://sagem-concern-founded-metres.trycloudflare.com/api/v1/extract
+      AI_REQUEST_TIMEOUT: 360
     depends_on:
       db:
         condition: service_healthy

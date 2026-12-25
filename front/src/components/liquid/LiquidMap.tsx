@@ -49,6 +49,10 @@ function getFallbackFoodPhoto(seed: string): string {
   return FALLBACK_FOOD_IMAGES[hash % FALLBACK_FOOD_IMAGES.length]
 }
 
+function isSafeHttpUrl(raw?: string | null): boolean {
+  return Boolean(raw && /^https?:\/\//i.test(raw.trim()))
+}
+
 function escapeHtml(raw: string): string {
   return raw
     .replace(/&/g, '&amp;')
@@ -280,7 +284,7 @@ export default function LiquidMap({
       }
 
       const fallbackImg = getFallbackFoodPhoto(item.placeId || item.id || itemName)
-      const imgSrc = item.thumbnailUrl || fallbackImg
+      const imgSrc = isSafeHttpUrl(item.thumbnailUrl) ? item.thumbnailUrl!.trim() : fallbackImg
       const gmapUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
         `${itemName} ${itemAddr}`,
       )}`
@@ -336,10 +340,10 @@ export default function LiquidMap({
           <div class="fsp-popup-top">
             <img
               src="${escapeHtml(imgSrc)}"
+              data-fallback="${escapeHtml(fallbackImg)}"
               alt="${escapeHtml(itemName)}"
               class="fsp-popup-thumb"
               referrerpolicy="no-referrer"
-              onerror="this.onerror=null;this.src='${escapeHtml(fallbackImg)}';"
             />
             <div class="fsp-popup-info">
               <strong class="fsp-popup-title">${escapeHtml(itemName)}</strong>
@@ -370,6 +374,20 @@ export default function LiquidMap({
       marker.on('popupopen', (e) => {
         const el = e.popup.getElement()
         if (!el) return
+        const thumbImg = el.querySelector<HTMLImageElement>('.fsp-popup-thumb')
+        if (thumbImg) {
+          const fallbackSrc = thumbImg.getAttribute('data-fallback')
+          const applyFallback = () => {
+            if (fallbackSrc && thumbImg.src !== fallbackSrc) {
+              thumbImg.src = fallbackSrc
+            }
+          }
+          if (thumbImg.complete && thumbImg.naturalWidth === 0) {
+            applyFallback()
+          } else {
+            thumbImg.addEventListener('error', applyFallback, { once: true })
+          }
+        }
         const reviewsBtn = el.querySelector('.fsp-popup-reviews-btn')
         if (reviewsBtn) {
           reviewsBtn.addEventListener('click', (ev) => {
@@ -401,7 +419,7 @@ export default function LiquidMap({
         html: `
           <div class="${wrapperClass}" ${delayStyle}>
             <div class="foodspot-marker-pin" style="background: #2f4b36;">
-              <span style="position: absolute; font-size: 11px; transform: rotate(45deg);">${item.icon || '📍'}</span>
+              <span style="position: absolute; font-size: 11px; transform: rotate(45deg);">${escapeHtml(item.icon || '📍')}</span>
             </div>
           </div>
         `,
@@ -674,10 +692,10 @@ export default function LiquidMap({
     }
   }, [transitionTimestamp, targetLocation, routeData])
 
-  // Lắng nghe sự kiện click trên bản đồ khi đang bật chỉ đường để cho phép người dùng chấm điểm xuất phát tùy thích
+  // Lắng nghe sự kiện click trên bản đồ CHỈ KHI người dùng đang bật chế độ "Chọn trên bản đồ"
   useEffect(() => {
     const map = mapInstanceRef.current
-    if (!map || !routeOrigin || !onSelectOrigin) return
+    if (!map || !routeOrigin || !onSelectOrigin || !isPickingOrigin) return
 
     const handleMapClick = (e: L.LeafletMouseEvent) => {
       onSelectOrigin({
@@ -691,7 +709,7 @@ export default function LiquidMap({
     return () => {
       map.off('click', handleMapClick)
     }
-  }, [routeOrigin, onSelectOrigin])
+  }, [routeOrigin, onSelectOrigin, isPickingOrigin])
 
   // Vẽ lộ trình đường đi OSRM và điểm xuất phát
   useEffect(() => {

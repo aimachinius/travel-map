@@ -16,6 +16,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from uuid import UUID
 
 from app.api.v1.router import api_router
+from app.core.config import settings
 from app.db.session import SessionLocal
 
 logger = logging.getLogger(__name__)
@@ -74,13 +75,9 @@ app = FastAPI(
 )
 
 allowed_origins = [
-    "http://localhost:5173",
-    "http://127.0.0.1:5173",
-    "http://localhost:8081",
-    "http://127.0.0.1:8081",
-    "http://localhost:19006",
-    "http://127.0.0.1:19006",
-    "*",
+    origin.strip()
+    for origin in settings.CORS_ORIGINS.split(",")
+    if origin.strip() and origin.strip() != "*"
 ]
 
 app.add_middleware(

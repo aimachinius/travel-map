@@ -5,6 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
+from app.core.rate_limit import rate_limit
 from app.db.session import get_db
 from app.models.analysis_run import AnalysisRun
 from app.models.place import Place
@@ -49,6 +50,7 @@ def _analysis_to_response(analysis: AnalysisRun, place: Place | None) -> Analysi
     response_model=VideoSubmitResponse,
     status_code=status.HTTP_202_ACCEPTED,
     summary="Gửi link video TikTok hoặc YouTube để phân tích quán ăn (Bắt buộc đăng nhập)",
+    dependencies=[Depends(rate_limit("video_submit", max_requests=5, window_seconds=60, by_user=True))],
 )
 async def submit_video_endpoint(
     data: VideoSubmitRequest,

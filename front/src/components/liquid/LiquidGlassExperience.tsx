@@ -97,6 +97,17 @@ export default function LiquidGlassExperience({ isActive = true }: LiquidGlassEx
   const hotLoadingMoreRef = useRef<boolean>(false)
   const hotOffsetRef = useRef<number>(0)
 
+  // Trì hoãn gọi /places/hot của Explore cho tới lần đầu thực sự vào /explore (tránh gọi kép lúc mở /)
+  const [hasEnteredExplore, setHasEnteredExplore] = useState<boolean>(isActive)
+  useEffect(() => {
+    if (isActive && !hasEnteredExplore) {
+      setHasEnteredExplore(true)
+    }
+  }, [isActive, hasEnteredExplore])
+
+  // Giữ mục quán được chọn từ Drawer (Đã lưu / Lịch sử) khi chuyển từ Quanh đây -> Nổi bật để không bị ghi đè về Top 1
+  const pendingTargetItemRef = useRef<VideoPlaylistItem | null>(null)
+
   // Chế độ Place Review Mode (xem toàn bộ video review của 1 quán duy nhất)
   const [placeReviewState, setPlaceReviewState] = useState<PlaceReviewState | null>(null)
   const placeReviewReqIdRef = useRef<number>(0)
@@ -665,11 +676,43 @@ export default function LiquidGlassExperience({ isActive = true }: LiquidGlassEx
       if (foundIdx >= 0) {
         playVideoByIndex(foundIdx)
       } else {
-        setFilterMode('trending')
-        setTargetLocation({ lat: spot.lat, lng: spot.lng })
+        const fallbackItem: VideoPlaylistItem = {
+          id: spot.id,
+          placeId: spot.placeId,
+          videoId: spot.videoId,
+          url: spot.url || '',
+          title: spot.title || spot.locationName,
+          author: spot.author || '@foodspot',
+          locationName: spot.locationName,
+          address: spot.desc || undefined,
+          lat: spot.lat,
+          lng: spot.lng,
+          category: spot.category || 'Quán ăn',
+          icon: spot.icon || '🍜',
+          desc: spot.desc || 'Video review đã lưu',
+          gmapQuery: `${spot.locationName}, ${spot.desc || ''}`,
+          thumbnailUrl: spot.thumbnailUrl,
+          mp4Url: spot.mp4Url,
+          videoCount: 1,
+          isSaved: true,
+        }
+        if (filterMode === 'trending' && !activeSearchQuery) {
+          setPlaylist((prev) => [
+            fallbackItem,
+            ...prev.filter((p) => p.id !== fallbackItem.id && (!fallbackItem.placeId || p.placeId !== fallbackItem.placeId)),
+          ])
+          setCurrentIndex(0)
+          setCurrentVideo(fallbackItem)
+          setTargetLocation({ lat: fallbackItem.lat, lng: fallbackItem.lng })
+        } else {
+          pendingTargetItemRef.current = fallbackItem
+          setActiveSearchQuery('')
+          setFilterMode('trending')
+          setTargetLocation({ lat: spot.lat, lng: spot.lng })
+        }
       }
     },
-    [activePlaylist, playVideoByIndex],
+    [activePlaylist, playVideoByIndex, filterMode, activeSearchQuery],
   )
 
   // Chọn địa điểm quán ăn từ tab "Địa điểm" trong Đã lưu:
@@ -712,11 +755,41 @@ export default function LiquidGlassExperience({ isActive = true }: LiquidGlassEx
       if (foundIdx >= 0) {
         playVideoByIndex(foundIdx)
       } else {
-        setFilterMode('trending')
-        setTargetLocation({ lat: place.lat, lng: place.lng })
+        const fallbackItem: VideoPlaylistItem = {
+          id: place.placeId || place.id,
+          placeId: place.placeId || place.id,
+          url: '',
+          title: place.name,
+          author: '@foodspot',
+          locationName: place.name,
+          address: place.address || undefined,
+          lat: place.lat,
+          lng: place.lng,
+          category: place.category || 'Quán ăn',
+          icon: '🍜',
+          desc: place.address || 'Địa điểm đã lưu',
+          gmapQuery: `${place.name}, ${place.address || ''}`,
+          thumbnailUrl: place.thumbnailUrl,
+          videoCount: place.videoCount || 1,
+          isSaved: true,
+        }
+        if (filterMode === 'trending' && !activeSearchQuery) {
+          setPlaylist((prev) => [
+            fallbackItem,
+            ...prev.filter((p) => p.placeId !== fallbackItem.placeId),
+          ])
+          setCurrentIndex(0)
+          setCurrentVideo(fallbackItem)
+          setTargetLocation({ lat: fallbackItem.lat, lng: fallbackItem.lng })
+        } else {
+          pendingTargetItemRef.current = fallbackItem
+          setActiveSearchQuery('')
+          setFilterMode('trending')
+          setTargetLocation({ lat: place.lat, lng: place.lng })
+        }
       }
     },
-    [activePlaylist, playVideoByIndex, openPlaceReviewMode],
+    [activePlaylist, playVideoByIndex, openPlaceReviewMode, filterMode, activeSearchQuery],
   )
 
   // ============================================================================
@@ -724,6 +797,7 @@ export default function LiquidGlassExperience({ isActive = true }: LiquidGlassEx
   // ============================================================================
   // 1. Tải danh sách quán theo chế độ: Nổi bật (Top 20 Hot) vs Quanh đây (PostGIS bán kính X km)
   useEffect(() => {
+    if (!hasEnteredExplore) return
     if (activeSearchQuery) return
     let isCancelled = false
 
@@ -765,14 +839,36 @@ export default function LiquidGlassExperience({ isActive = true }: LiquidGlassEx
             }
           })
           const uniqueMapped = dedupeByPlaceId(mapped)
-          setPlaylist(uniqueMapped)
-          if (uniqueMapped.length > 0) {
-            setCurrentIndex(0)
-            setCurrentVideo(uniqueMapped[0])
-            setTargetLocation({ lat: uniqueMapped[0].lat, lng: uniqueMapped[0].lng })
+          const pendingItem = pendingTargetItemRef.current
+          pendingTargetItemRef.current = null
+          if (pendingItem) {
+            const matchIdx = uniqueMapped.findIndex(
+              (p) =>
+                (pendingItem.placeId && p.placeId === pendingItem.placeId) ||
+                p.id === pendingItem.id,
+            )
+            if (matchIdx >= 0) {
+              setPlaylist(uniqueMapped)
+              setCurrentIndex(matchIdx)
+              setCurrentVideo(uniqueMapped[matchIdx])
+              setTargetLocation({ lat: uniqueMapped[matchIdx].lat, lng: uniqueMapped[matchIdx].lng })
+            } else {
+              const merged = [pendingItem, ...uniqueMapped]
+              setPlaylist(merged)
+              setCurrentIndex(0)
+              setCurrentVideo(pendingItem)
+              setTargetLocation({ lat: pendingItem.lat, lng: pendingItem.lng })
+            }
           } else {
-            setCurrentIndex(0)
-            setCurrentVideo(null)
+            setPlaylist(uniqueMapped)
+            if (uniqueMapped.length > 0) {
+              setCurrentIndex(0)
+              setCurrentVideo(uniqueMapped[0])
+              setTargetLocation({ lat: uniqueMapped[0].lat, lng: uniqueMapped[0].lng })
+            } else {
+              setCurrentIndex(0)
+              setCurrentVideo(null)
+            }
           }
         } else {
           const items = await placesApi.getNearbyVideos({
@@ -827,7 +923,7 @@ export default function LiquidGlassExperience({ isActive = true }: LiquidGlassEx
     return () => {
       isCancelled = true
     }
-  }, [filterMode, currentHub.lat, currentHub.lng, selectedRadius, activeSearchQuery])
+  }, [hasEnteredExplore, filterMode, currentHub.lat, currentHub.lng, selectedRadius, activeSearchQuery])
 
   // 2. Tải đồng bộ cả Video đã lưu (/saved/videos) lẫn Địa điểm đã lưu (/saved/places) theo tài khoản đăng nhập
   useEffect(() => {
@@ -937,33 +1033,43 @@ export default function LiquidGlassExperience({ isActive = true }: LiquidGlassEx
     const incomingKey = stateObj?.transitionTimestamp || targetVid || null
 
     if (targetVid && incomingKey !== handledKeyRef.current) {
+      const foundIdx = activePlaylist.findIndex(
+        (item) => item.id === targetVid || item.placeId === targetVid,
+      )
+      const foundGlobalIdx =
+        foundIdx === -1
+          ? playlist.findIndex((item) => item.id === targetVid || item.placeId === targetVid)
+          : -1
+
+      // Chỉ đánh dấu đã xử lý khi thực sự tìm thấy video (tránh bỏ sót nếu playlist từ /places/hot chưa kịp tải về)
+      if (foundIdx === -1 && foundGlobalIdx === -1) return
+
       handledKeyRef.current = incomingKey
 
       const timer = setTimeout(() => {
-        const foundIdx = activePlaylist.findIndex((item) => item.id === targetVid)
         if (foundIdx !== -1) {
           playVideoByIndex(foundIdx)
           if (stateObj?.lat && stateObj?.lng) {
             setTargetLocation({ lat: stateObj.lat, lng: stateObj.lng })
           }
-        } else {
-          const foundGlobalIdx = playlist.findIndex((item) => item.id === targetVid)
-          if (foundGlobalIdx !== -1) {
+        } else if (foundGlobalIdx !== -1) {
+          const item = playlist[foundGlobalIdx]
+          if (filterMode !== 'trending') {
+            pendingTargetItemRef.current = item
             setFilterMode('trending')
-            const item = playlist[foundGlobalIdx]
-            setCurrentIndex(foundGlobalIdx)
-            setCurrentVideo(item)
-            setInputValue(item.url)
-            setTargetLocation({
-              lat: stateObj?.lat ?? item.lat,
-              lng: stateObj?.lng ?? item.lng,
-            })
           }
+          setCurrentIndex(foundGlobalIdx)
+          setCurrentVideo(item)
+          setInputValue(item.url)
+          setTargetLocation({
+            lat: stateObj?.lat ?? item.lat,
+            lng: stateObj?.lng ?? item.lng,
+          })
         }
       }, 0)
       return () => clearTimeout(timer)
     }
-  }, [location.search, location.state, activePlaylist, playlist, playVideoByIndex])
+  }, [location.search, location.state, activePlaylist, playlist, filterMode, playVideoByIndex])
 
   // Vòng bán kính vẽ trên Leaflet map (chỉ hiện khi ở chế độ 'nearby')
   const radiusCircle = useMemo(() => {
@@ -1213,61 +1319,92 @@ export default function LiquidGlassExperience({ isActive = true }: LiquidGlassEx
       const submitRes = await videosApi.submitVideo({ video_url: trimmed })
       const runId = submitRes.analysis_run_id
 
-      // 2. Polling kết quả phân tích từ Background Queue Worker
+      // 2. Nếu video đã có kết quả trong hệ thống (cached), dùng ngay không cần polling
       let finalPlace: PlaceResponse | null = null
-      let attempts = 0
-      const maxAttempts = 20 // Tối đa ~40s cho GPU Colab
-
-      while (attempts < maxAttempts) {
-        await new Promise((r) => setTimeout(r, 2000))
-        attempts++
-
+      if (submitRes.cached && submitRes.restaurant?.id) {
         try {
-          const statusRes = await videosApi.getAnalysisStatus(runId)
+          finalPlace = await placesApi.getPlaceDetail(submitRes.restaurant.id)
+        } catch {
+          const r = submitRes.restaurant
+          finalPlace = {
+            id: r.id,
+            name: r.name,
+            address: r.address ?? null,
+            normalized_address: r.address ?? null,
+            latitude: r.latitude ?? null,
+            longitude: r.longitude ?? null,
+            category: r.category ?? null,
+            description: null,
+            source: 'cached',
+            phone_number: null,
+            website_url: null,
+            created_at: submitRes.created_at,
+            updated_at: submitRes.created_at,
+          }
+        }
+      } else {
+        // Polling kết quả phân tích từ Background Queue Worker
+        let attempts = 0
+        const maxAttempts = 45 // Tối đa ~90s cho GPU Colab
+
+        while (attempts < maxAttempts) {
+          await new Promise((r) => setTimeout(r, 2000))
+          attempts++
+
+          let statusRes: Awaited<ReturnType<typeof videosApi.getAnalysisStatus>>
+          try {
+            statusRes = await videosApi.getAnalysisStatus(runId)
+          } catch (pollErr: any) {
+            const httpStatus = pollErr?.status
+            if (httpStatus === 401 || httpStatus === 403 || httpStatus === 404) {
+              throw pollErr
+            }
+            continue
+          }
+
           if (statusRes.status === 'COMPLETED') {
             if (statusRes.result_place_id) {
               finalPlace = await placesApi.getPlaceDetail(statusRes.result_place_id)
             }
             break
-          } else if (statusRes.status === 'FAILED') {
-            throw new Error(statusRes.error_message || 'AI Server không trích xuất được địa chỉ từ video.')
           }
-        } catch (pollErr: any) {
-          if (pollErr?.message && pollErr.message.includes('AI Server không')) {
-            throw pollErr
+          if (statusRes.status === 'FAILED') {
+            throw new Error(
+              statusRes.error_message || 'AI Server không trích xuất được địa chỉ từ video.',
+            )
           }
         }
       }
 
       if (finalPlace && finalPlace.name) {
+        if (typeof finalPlace.latitude !== 'number' || typeof finalPlace.longitude !== 'number') {
+          throw new Error(`Đã nhận diện quán "${finalPlace.name}" nhưng chưa xác định được tọa độ chính xác trên bản đồ.`)
+        }
         const placeName = finalPlace.name
         const placeAddr = finalPlace.normalized_address || finalPlace.address || 'Chưa có địa chỉ chi tiết'
-        const placeLat =
-          typeof finalPlace.latitude === 'number'
-            ? finalPlace.latitude
-            : currentHub.lat + (Math.random() - 0.5) * 0.01
-        const placeLng =
-          typeof finalPlace.longitude === 'number'
-            ? finalPlace.longitude
-            : currentHub.lng + (Math.random() - 0.5) * 0.01
+        const placeLat = finalPlace.latitude
+        const placeLng = finalPlace.longitude
 
         const effectiveVideoId = finalPlace.platform_video_id || videoId
 
         const newItem: VideoPlaylistItem = {
           id: effectiveVideoId,
           placeId: finalPlace.id,
-          url: trimmed,
+          videoId: submitRes.video_id,
+          url: finalPlace.video_url || trimmed,
           title: `Review ${placeName}`,
-          author: finalPlace.category || '@foodspot',
+          author: finalPlace.author_name ? `@${finalPlace.author_name}` : '@foodspot',
           locationName: placeName,
           address: placeAddr,
           lat: placeLat,
           lng: placeLng,
           gmapQuery: `${placeName}, ${placeAddr}`,
-          category: finalPlace.category || 'Món ngon',
+          category: finalPlace.category || 'Quán ăn',
           icon: '🍜',
           desc: placeAddr,
-          videoCount: 1,
+          thumbnailUrl: finalPlace.thumbnail_url || undefined,
+          mp4Url: finalPlace.mp4_url || undefined,
+          videoCount: Math.max(1, Number(finalPlace.video_count || 1)),
         }
 
         placeReviewReqIdRef.current += 1
@@ -1280,7 +1417,11 @@ export default function LiquidGlassExperience({ isActive = true }: LiquidGlassEx
         setCurrentVideo(newItem)
         setTargetLocation({ lat: newItem.lat, lng: newItem.lng })
         setHasError(false)
-        showToast('success', 'Trích xuất thành công! 🎉', `Đã tìm thấy quán: ${placeName} (${placeAddr})`)
+        showToast(
+          'success',
+          submitRes.cached ? 'Đã tìm thấy quán từ kho dữ liệu!' : 'Trích xuất thành công! 🎉',
+          `Quán: ${placeName} (${placeAddr})`,
+        )
         return
       }
 
@@ -1508,11 +1649,17 @@ export default function LiquidGlassExperience({ isActive = true }: LiquidGlassEx
               desc: hist.address || 'Địa điểm từ lịch sử tìm kiếm',
               gmapQuery: `${hist.name}, ${hist.address}`,
             }
-            setFilterMode('trending')
-            setPlaylist((prev) => [item, ...prev.filter((p) => p.id !== item.id)])
-            setCurrentIndex(0)
-            setCurrentVideo(item)
-            setTargetLocation({ lat: hist.lat, lng: hist.lng })
+            if (filterMode === 'trending' && !activeSearchQuery) {
+              setPlaylist((prev) => [item, ...prev.filter((p) => p.id !== item.id && p.placeId !== item.placeId)])
+              setCurrentIndex(0)
+              setCurrentVideo(item)
+              setTargetLocation({ lat: hist.lat, lng: hist.lng })
+            } else {
+              pendingTargetItemRef.current = item
+              setActiveSearchQuery('')
+              setFilterMode('trending')
+              setTargetLocation({ lat: hist.lat, lng: hist.lng })
+            }
             showToast('info', 'Bay tới quán', hist.name)
           }}
         />

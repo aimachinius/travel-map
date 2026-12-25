@@ -8,6 +8,8 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, s
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_optional_current_user
+from app.core.config import settings
+from app.core.rate_limit import rate_limit
 from app.db.session import get_db
 from app.models.user import User
 from app.models.video import Video
@@ -80,15 +82,15 @@ async def get_nearby_videos(
         current_user_id=current_user_id,
     )
 
-    # Chỉ chạy discovery nền khi không đang tìm kiếm theo từ khóa
-    if not q and not ignore_radius:
+    # Chỉ chạy discovery nền khi bật cờ ENABLE_BACKGROUND_DISCOVERY=True và không tìm kiếm từ khóa
+    if settings.ENABLE_BACKGROUND_DISCOVERY and not q and not ignore_radius:
         background_tasks.add_task(_trigger_discovery_task, lat, lon, radius_m)
 
-    # Bổ sung ảnh bìa (thumbnail_url) từ cache / TikWM và lưu xuống DB để tái sử dụng
+    # Bổ sung ảnh bìa + mp4_url (giới hạn live fetch tránh block request)
     await _enrich_video_dicts_media(
         db=db,
         video_dicts=[item["video"] for item in results if isinstance(item.get("video"), dict)],
-        max_live_fetches=8,
+        max_live_fetches=4,
     )
 
     return results
@@ -123,8 +125,44 @@ def search_places(
 
 _TIKTOK_MEDIA_CACHE: dict[str, tuple[float, dict[str, str | None]]] = {}
 _TIKTOK_MEDIA_TTL_SEC = 6 * 3600
+_TIKTOK_MEDIA_CACHE_MAX = 200
 _TIKTOK_FETCH_LOCK = asyncio.Lock()
 _LAST_TIKWM_TS = 0.0
+
+
+def _cache_set_tiktok_media(clean_url: str, data: dict[str, str | None]) -> None:
+    if len(_TIKTOK_MEDIA_CACHE) >= _TIKTOK_MEDIA_CACHE_MAX and clean_url not in _TIKTOK_MEDIA_CACHE:
+        oldest_key = min(_TIKTOK_MEDIA_CACHE.items(), key=lambda kv: kv[1][0])[0]
+        _TIKTOK_MEDIA_CACHE.pop(oldest_key, None)
+    _TIKTOK_MEDIA_CACHE[clean_url] = (time.time(), data)
+
+
+async def _warm_tiktok_media_background(video_urls: list[str]) -> None:
+    """Làm ấm cache TikWM ở nền sau khi đã trả response nhanh cho client."""
+    if not video_urls:
+        return
+    from app.db.session import SessionLocal
+
+    fetched_covers: dict[str, tuple[str, str | None]] = {}
+    async with httpx.AsyncClient(follow_redirects=True) as client:
+        for url in video_urls:
+            media = await _fetch_tiktok_media(client, url)
+            if media.get("cover"):
+                fetched_covers[url] = (str(media["cover"]), media.get("author"))
+
+    if fetched_covers:
+        with SessionLocal() as bg_db:
+            try:
+                videos = bg_db.query(Video).filter(Video.video_url.in_(list(fetched_covers.keys()))).all()
+                for vid in videos:
+                    cover, author = fetched_covers.get(vid.video_url, (None, None))
+                    if cover and vid.thumbnail_url != cover:
+                        vid.thumbnail_url = cover
+                    if author and not vid.author_name:
+                        vid.author_name = author
+                bg_db.commit()
+            except Exception:
+                bg_db.rollback()
 
 
 async def _fetch_tiktok_media(client: httpx.AsyncClient, video_url: str) -> dict[str, str | None]:
@@ -184,7 +222,7 @@ async def _fetch_tiktok_media(client: httpx.AsyncClient, video_url: str) -> dict
 
         # Chỉ lưu cache 6 giờ khi lấy được mp4 thành công (nếu thiếu mp4 để lần sau tự thử lại)
         if result.get("play"):
-            _TIKTOK_MEDIA_CACHE[clean_url] = (time.time(), result)
+            _cache_set_tiktok_media(clean_url, result)
 
     return result
 
@@ -259,46 +297,71 @@ async def _enrich_video_dicts_media(
     summary="Lấy danh sách Địa điểm Hot xếp theo số video review và lượt lưu (hỗ trợ phân trang offset)",
 )
 async def get_hot_places(
+    background_tasks: BackgroundTasks,
     limit: int = Query(default=20, ge=1, le=50),
     offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
 ):
     items = PlaceService.get_hot_places(db=db, limit=limit, offset=offset)
 
-    tiktok_indices = [
-        idx
-        for idx, it in enumerate(items)
-        if it.get("video_url") and "tiktok.com" in str(it.get("video_url"))
-    ]
-    if tiktok_indices:
-        updated_any = False
+    now = time.time()
+    uncached_indices: list[int] = []
+    for idx, it in enumerate(items):
+        url = str(it.get("video_url") or "")
+        if "tiktok.com" not in url:
+            continue
+        clean_url = url.split("?")[0].strip()
+        cached = _TIKTOK_MEDIA_CACHE.get(clean_url)
+        if cached and now - cached[0] < _TIKTOK_MEDIA_TTL_SEC:
+            media = cached[1]
+            if media.get("play"):
+                it["mp4_url"] = media["play"]
+            if media.get("cover"):
+                it["thumbnail_url"] = media["cover"]
+            if not it.get("video_caption") and media.get("title"):
+                it["video_caption"] = media["title"]
+            if not it.get("author_name") and media.get("author"):
+                it["author_name"] = media["author"]
+        else:
+            uncached_indices.append(idx)
+
+    # Giới hạn tối đa 4 live fetch mỗi request để tránh treo 23-60s khi cold start;
+    # các quán còn lại được làm ấm cache ngay ở nền bằng BackgroundTasks.
+    live_batch = uncached_indices[:4]
+    bg_urls = [str(items[i]["video_url"]) for i in uncached_indices[4:]]
+
+    if live_batch:
+        covers_to_persist: dict[str, tuple[str, str | None]] = {}
         async with httpx.AsyncClient(follow_redirects=True) as client:
-            for idx in tiktok_indices:
+            for idx in live_batch:
                 url = str(items[idx]["video_url"])
                 media = await _fetch_tiktok_media(client, url)
                 if media.get("play"):
                     items[idx]["mp4_url"] = media["play"]
                 if media.get("cover"):
                     items[idx]["thumbnail_url"] = media["cover"]
-                    # Lưu xuống DB để tái sử dụng cho nearby-videos / place-videos
-                    try:
-                        db_vid = db.query(Video).filter(Video.video_url == url).first()
-                        if db_vid and db_vid.thumbnail_url != media["cover"]:
-                            db_vid.thumbnail_url = media["cover"]
-                            if not db_vid.author_name and media.get("author"):
-                                db_vid.author_name = media["author"]
-                            updated_any = True
-                    except Exception:
-                        pass
+                    covers_to_persist[url] = (str(media["cover"]), media.get("author"))
                 if not items[idx].get("video_caption") and media.get("title"):
                     items[idx]["video_caption"] = media["title"]
                 if not items[idx].get("author_name") and media.get("author"):
                     items[idx]["author_name"] = media["author"]
-        if updated_any:
+
+        # Lưu hàng loạt (1 query thay vì N+1 query trong vòng lặp)
+        if covers_to_persist:
             try:
+                videos = db.query(Video).filter(Video.video_url.in_(list(covers_to_persist.keys()))).all()
+                for db_vid in videos:
+                    cover, author = covers_to_persist.get(db_vid.video_url, (None, None))
+                    if cover and db_vid.thumbnail_url != cover:
+                        db_vid.thumbnail_url = cover
+                    if author and not db_vid.author_name:
+                        db_vid.author_name = author
                 db.commit()
             except Exception:
                 db.rollback()
+
+    if bg_urls:
+        background_tasks.add_task(_warm_tiktok_media_background, bg_urls)
 
     return items
 
@@ -307,6 +370,7 @@ async def get_hot_places(
     "/geocode/search",
     response_model=list[GeocodeCandidate],
     summary="Forward Geocoding: Tìm gợi ý địa chỉ xuất phát (tách biệt với tìm quán ăn)",
+    dependencies=[Depends(rate_limit("geocode_search", max_requests=30, window_seconds=60))],
 )
 async def geocode_search(
     q: str = Query(..., min_length=2, max_length=200, description="Địa chỉ cần tìm (hỗ trợ có dấu & không dấu)"),
@@ -326,6 +390,7 @@ async def geocode_search(
     "/geocode/reverse",
     response_model=ReverseGeocodeResponse,
     summary="Reverse Geocoding: Chuyển tọa độ bản đồ thành tên đường/địa chỉ gần đúng",
+    dependencies=[Depends(rate_limit("geocode_reverse", max_requests=30, window_seconds=60))],
 )
 async def geocode_reverse(
     lat: float = Query(..., ge=-90.0, le=90.0),

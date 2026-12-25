@@ -28,6 +28,10 @@ class Settings(BaseSettings):
     AI_SERVER_EXTRACT_URL: str = "https://excess-dom-upper-ranch.trycloudflare.com/api/v1/extract"
     AI_REQUEST_TIMEOUT: int = 180
 
+    # CORS & Feature Flags
+    CORS_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:8081,http://127.0.0.1:8081"
+    ENABLE_BACKGROUND_DISCOVERY: bool = False
+
     # ArcGIS Geocoding Service
     ARCGIS_GEOCODE_URL: str = "https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates"
     ARCGIS_REVERSE_GEOCODE_URL: str = "https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/reverseGeocode"

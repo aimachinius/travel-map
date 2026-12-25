@@ -1,4 +1,5 @@
 from app.api.deps import get_current_user
+from app.core.rate_limit import rate_limit
 from app.schemas.auth import CurrentUserResponse
 from app.models.user import User
 from app.schemas.auth import LoginRequest, LoginResponse
@@ -19,6 +20,7 @@ router = APIRouter(prefix="/auth", tags=["Authentication"])
     "/register",
     response_model=RegisterResponse,
     status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(rate_limit("auth_register", max_requests=5, window_seconds=60))],
 )
 def register(
     data: RegisterRequest,
@@ -43,6 +45,7 @@ def register(
     "/login",
     response_model=LoginResponse,
     status_code=status.HTTP_200_OK,
+    dependencies=[Depends(rate_limit("auth_login", max_requests=10, window_seconds=60))],
 )
 def login(
     data: LoginRequest,

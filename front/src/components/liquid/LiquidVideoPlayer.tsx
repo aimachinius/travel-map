@@ -148,6 +148,7 @@ export default function LiquidVideoPlayer({
   // Lắng nghe tín hiệu postMessage từ TikTok iframe (onPlayerReady, onCurrentTime, onStateChange)
   useEffect(() => {
     const handleWindowMessage = (e: MessageEvent) => {
+      if (!/^https:\/\/([a-z0-9-]+\.)?tiktok\.com$/i.test(e.origin)) return
       if (e.data && typeof e.data === 'object' && e.data['x-tiktok-player']) {
         if (e.data.type === 'onCurrentTime' && typeof e.data.value === 'number') {
           // CHỈ LƯU TIẾN TRÌNH CHO VIDEO ĐANG THỰC SỰ XEM (isCurrent)
@@ -527,7 +528,10 @@ export default function LiquidVideoPlayer({
       )}`
     : '#'
 
-  const tiktokUrl = currentVideo?.url || '#'
+  const tiktokUrl =
+    currentVideo?.url && /^https?:\/\//i.test(currentVideo.url.trim())
+      ? currentVideo.url.trim()
+      : '#'
 
   const totalItems = playlist.length
   const safeIdx = totalItems > 0 ? Math.min(Math.max(0, currentIndex), totalItems - 1) : 0
