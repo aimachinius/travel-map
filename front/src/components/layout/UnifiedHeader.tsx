@@ -11,7 +11,6 @@ import './UnifiedHeader.css'
 export default function UnifiedHeader() {
   const [user, setUser] = useState<CurrentUserResponse | null>(() => getStoredUser())
   const [mobileMenu, setMobileMenu] = useState(false)
-  const [prevPath, setPrevPath] = useState(() => (typeof window !== 'undefined' ? window.location.pathname : '/'))
   const [activeSection, setActiveSection] = useState<'home' | 'discover' | 'features' | 'contact'>('home')
   const location = useLocation()
   const navigate = useNavigate()
@@ -43,11 +42,10 @@ export default function UnifiedHeader() {
     }
   }, [])
 
-  // Reset menu if route changed
-  if (prevPath !== location.pathname) {
-    setPrevPath(location.pathname)
+  // Đóng menu mobile khi chuyển route (chạy trong useEffect thay vì gọi setState trong thân render)
+  useEffect(() => {
     setMobileMenu(false)
-  }
+  }, [location.pathname])
 
   const isExplore = location.pathname === '/explore'
   const isHome = location.pathname === '/'

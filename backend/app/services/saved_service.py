@@ -2,7 +2,7 @@ import logging
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import desc, func, select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models.place import Place
@@ -86,13 +86,24 @@ class SavedService:
         offset: int = 0,
     ) -> list[dict[str, Any]]:
         """
-        Danh sách video đã lưu kèm địa điểm tương ứng, sắp xếp theo created_at DESC.
+        Danh sách video đã lưu kèm 1 địa điểm đại diện (không nhân bản dòng nếu 1 video gắn nhiều quán),
+        sắp xếp theo created_at DESC.
         """
+        rep_place_subq = (
+            select(
+                VideoPlaceMatch.video_id.label("video_id"),
+                VideoPlaceMatch.place_id.label("place_id"),
+            )
+            .distinct(VideoPlaceMatch.video_id)
+            .order_by(VideoPlaceMatch.video_id, VideoPlaceMatch.created_at.desc())
+            .subquery()
+        )
+
         query = (
             select(SavedVideo, Video, Place)
             .join(Video, Video.id == SavedVideo.video_id)
-            .outerjoin(VideoPlaceMatch, VideoPlaceMatch.video_id == Video.id)
-            .outerjoin(Place, Place.id == VideoPlaceMatch.place_id)
+            .outerjoin(rep_place_subq, rep_place_subq.c.video_id == Video.id)
+            .outerjoin(Place, Place.id == rep_place_subq.c.place_id)
             .where(SavedVideo.user_id == user_id)
             .order_by(SavedVideo.created_at.desc())
             .offset(offset)

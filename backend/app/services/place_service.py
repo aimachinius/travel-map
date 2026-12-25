@@ -461,17 +461,26 @@ class PlaceService:
         ).all()
 
         place_ids = [place.id for place, _, _, _ in rows]
-        latest_video_map: dict[UUID, Video] = {}
+        latest_video_map: dict[UUID, Any] = {}
         if place_ids:
+            # Dùng DISTINCT ON (place_id) và chỉ chọn các cột nhẹ (tránh kéo transcript nặng về RAM)
             vid_rows = db.execute(
-                select(VideoPlaceMatch.place_id, Video)
+                select(
+                    VideoPlaceMatch.place_id,
+                    Video.platform_video_id,
+                    Video.video_url,
+                    Video.author_name,
+                    Video.caption,
+                    Video.title,
+                    Video.thumbnail_url,
+                )
                 .join(Video, Video.id == VideoPlaceMatch.video_id)
                 .where(VideoPlaceMatch.place_id.in_(place_ids))
-                .order_by(Video.created_at.desc())
+                .distinct(VideoPlaceMatch.place_id)
+                .order_by(VideoPlaceMatch.place_id, Video.created_at.desc())
             ).all()
-            for p_id, vid in vid_rows:
-                if p_id not in latest_video_map:
-                    latest_video_map[p_id] = vid
+            for row in vid_rows:
+                latest_video_map[row.place_id] = row
 
         items: list[dict[str, Any]] = []
         for place, v_count, s_count, h_score in rows:

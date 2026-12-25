@@ -135,10 +135,24 @@ async function request<T>(
     headers.set('Authorization', `Bearer ${token}`)
   }
 
-  const response = await fetch(url, {
-    ...options,
-    headers,
-  })
+  let timeoutId: ReturnType<typeof setTimeout> | undefined
+  let fetchSignal = options.signal
+  if (!fetchSignal) {
+    const controller = new AbortController()
+    timeoutId = setTimeout(() => controller.abort(), 30000)
+    fetchSignal = controller.signal
+  }
+
+  let response: Response
+  try {
+    response = await fetch(url, {
+      ...options,
+      headers,
+      signal: fetchSignal,
+    })
+  } finally {
+    if (timeoutId !== undefined) clearTimeout(timeoutId)
+  }
 
   // Nếu trả về 204 No Content (ví dụ các hàm DELETE/Unsave)
   if (response.status === 204) {

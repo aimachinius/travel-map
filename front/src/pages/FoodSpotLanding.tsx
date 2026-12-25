@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef } from 'react'
+import { useEffect, useMemo, useState, useRef } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import Icon from '../components/Icon'
 import 'leaflet/dist/leaflet.css'
@@ -9,14 +9,15 @@ import { placesApi } from '../services/api'
 import './FoodSpotLanding.css'
 import '../styles/swoosh-transition.css'
 
-const CATEGORY_ITEMS = [
-  { value: 'Tất cả', label: 'Tất cả món ngon', icon: '🍽️' },
-  { value: 'Ăn Vặt & Đường Phố', label: 'Ăn Vặt & Đường Phố', icon: '🍢' },
-  { value: 'Món Việt & Phở', label: 'Món Việt & Phở', icon: '🍜' },
-  { value: 'Hải Sản Tươi Sống', label: 'Hải Sản Tươi Sống', icon: '🦀' },
-  { value: 'Món Nhật Bản', label: 'Món Nhật Bản', icon: '🍣' },
-  { value: 'Healthy & Eatclean', label: 'Healthy & Eatclean', icon: '🥗' },
-]
+function getCategoryIcon(cat: string): string {
+  const low = cat.toLowerCase()
+  if (low.includes('cà phê') || low.includes('cafe') || low.includes('trà')) return '☕'
+  if (low.includes('hải sản') || low.includes('ốc')) return '🦀'
+  if (low.includes('nhật') || low.includes('sushi')) return '🍣'
+  if (low.includes('ăn vặt') || low.includes('đường phố')) return '🍢'
+  if (low.includes('healthy') || low.includes('salad') || low.includes('chay')) return '🥗'
+  return '🍜'
+}
 
 const FALLBACK_FOOD_PHOTOS = [
   'photo-1504674900247-0877df9cc836',
@@ -112,6 +113,7 @@ export default function FoodSpotLanding() {
             })
             setSpots(mapped)
             setSelectedId(mapped[0].id)
+            setCategory('Tất cả')
           }
         }
       } catch (err) {
@@ -142,6 +144,21 @@ export default function FoodSpotLanding() {
     document.addEventListener('mousedown', handleClickOutside)
     return () => document.removeEventListener('mousedown', handleClickOutside)
   }, [])
+
+  // Sinh danh sách thể loại động theo dữ liệu thực tế (tránh chọn thể loại mockup ra danh sách rỗng)
+  const categoryItems = useMemo(() => {
+    const uniqueTypes = Array.from(
+      new Set(spots.map((s) => (s.type || '').trim()).filter(Boolean)),
+    )
+    return [
+      { value: 'Tất cả', label: 'Tất cả món ngon', icon: '🍽️' },
+      ...uniqueTypes.map((t) => ({
+        value: t,
+        label: t,
+        icon: getCategoryIcon(t),
+      })),
+    ]
+  }, [spots])
 
   const visible = spots.filter(
     (spot) => category === 'Tất cả' || spot.type === category,
@@ -300,10 +317,10 @@ export default function FoodSpotLanding() {
                     aria-label="Chọn thể loại món ăn"
                   >
                     <span className="fs-cat-active-icon">
-                      {CATEGORY_ITEMS.find((c) => c.value === category)?.icon || '🍽️'}
+                      {categoryItems.find((c) => c.value === category)?.icon || '🍽️'}
                     </span>
                     <span className="fs-cat-active-label">
-                      {CATEGORY_ITEMS.find((c) => c.value === category)?.label || category}
+                      {categoryItems.find((c) => c.value === category)?.label || category}
                     </span>
                     <span className={`fs-cat-arrow-icon ${isCatDropdownOpen ? 'is-flipped' : ''}`}>
                       <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2.5">
@@ -314,7 +331,7 @@ export default function FoodSpotLanding() {
 
                   {isCatDropdownOpen && (
                     <div className="fs-cat-dropdown-menu">
-                      {CATEGORY_ITEMS.map((item) => {
+                      {categoryItems.map((item) => {
                         const isSelected = category === item.value
                         return (
                           <button

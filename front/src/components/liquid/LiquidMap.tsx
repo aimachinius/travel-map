@@ -121,22 +121,18 @@ export default function LiquidMap({
   // Quản lý hiển thị các nút địa điểm:
   // Nếu đến từ chuyển cảnh mây thì ban đầu không hiện sẵn,
   // chỉ khi mây tan ra tầm 50% màn hình thì mới bắt đầu bật hiển thị và nhảy lên
-  const [prevTimestamp, setPrevTimestamp] = useState<number | undefined>(transitionTimestamp)
   const [markersVisible, setMarkersVisible] = useState<boolean>(() => !fromCloudTransition)
   const [mapZoom, setMapZoom] = useState<number>(zoom)
   const hasEntranceAnimationPlayedRef = useRef(false)
   const lastHandledTransitionRef = useRef<number | undefined>(undefined)
 
-  if (transitionTimestamp !== prevTimestamp) {
-    setPrevTimestamp(transitionTimestamp)
-    if (fromCloudTransition) {
-      setMarkersVisible(false)
-    }
-  }
-
   useEffect(() => {
-    if (!fromCloudTransition) return
+    if (!fromCloudTransition) {
+      setMarkersVisible(true)
+      return
+    }
     hasEntranceAnimationPlayedRef.current = false
+    setMarkersVisible(false)
 
     // Lắng nghe sự kiện mây tan ra tầm 50% từ CloudTransitionOverlay
     const handleHalfway = () => {

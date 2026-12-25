@@ -14,6 +14,7 @@ export default function Register() {
   const [showPassword, setShowPassword] = useState(false)
   const [showConfirmPassword, setShowConfirmPassword] = useState(false)
   const [agreed, setAgreed] = useState(false)
+  const [policyNotice, setPolicyNotice] = useState<'terms' | 'privacy' | null>(null)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
 
@@ -49,16 +50,44 @@ export default function Register() {
     setLoading(true)
 
     try {
-      const username =
-        email.trim().split('@')[0].replace(/[^a-zA-Z0-9_]/g, '') ||
-        `user_${Date.now().toString().slice(-6)}`
+      const rawPrefix = email
+        .trim()
+        .split('@')[0]
+        .replace(/[^a-zA-Z0-9_]/g, '')
+        .slice(0, 36)
+      const randomSuffix = Math.floor(1000 + Math.random() * 9000).toString()
+      const baseUsername =
+        rawPrefix.length >= 3
+          ? rawPrefix
+          : `${rawPrefix || 'user'}_${randomSuffix}`
 
-      await authApi.register({
-        username,
-        email: email.trim(),
-        password,
-        full_name: fullName.trim(),
-      })
+      try {
+        await authApi.register({
+          username: baseUsername,
+          email: email.trim(),
+          password,
+          full_name: fullName.trim(),
+        })
+      } catch (regErr: unknown) {
+        // Nếu 2 email khác domain có chung tiền tố (vd a@gmail.com và a@yahoo.com) bị trùng username -> tự thêm hậu tố và thử lại
+        const errMsg = regErr instanceof ApiError ? String(regErr.message || '') : ''
+        if (
+          regErr instanceof ApiError &&
+          regErr.status === 409 &&
+          /username|tên đăng nhập/i.test(errMsg) &&
+          !/email/i.test(errMsg)
+        ) {
+          const fallbackUsername = `${baseUsername.slice(0, 40)}_${Date.now().toString().slice(-5)}`
+          await authApi.register({
+            username: fallbackUsername,
+            email: email.trim(),
+            password,
+            full_name: fullName.trim(),
+          })
+        } else {
+          throw regErr
+        }
+      }
 
       // Tự động đăng nhập luôn sau khi đăng ký thành công
       try {
@@ -384,11 +413,66 @@ export default function Register() {
               />
               <span>
                 Tôi đồng ý với{' '}
-                <Link to="/terms">Điều khoản sử dụng</Link>
+                <button
+                  type="button"
+                  onClick={(ev) => {
+                    ev.preventDefault()
+                    setPolicyNotice((cur) => (cur === 'terms' ? null : 'terms'))
+                  }}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    padding: 0,
+                    color: '#315d43',
+                    fontWeight: 600,
+                    textDecoration: 'underline',
+                    cursor: 'pointer',
+                    font: 'inherit',
+                  }}
+                >
+                  Điều khoản sử dụng
+                </button>
                 {' '}và{' '}
-                <Link to="/privacy">Chính sách bảo mật</Link>.
+                <button
+                  type="button"
+                  onClick={(ev) => {
+                    ev.preventDefault()
+                    setPolicyNotice((cur) => (cur === 'privacy' ? null : 'privacy'))
+                  }}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    padding: 0,
+                    color: '#315d43',
+                    fontWeight: 600,
+                    textDecoration: 'underline',
+                    cursor: 'pointer',
+                    font: 'inherit',
+                  }}
+                >
+                  Chính sách bảo mật
+                </button>
+                .
               </span>
             </label>
+
+            {policyNotice && (
+              <p
+                style={{
+                  margin: '0',
+                  padding: '10px 12px',
+                  borderRadius: '10px',
+                  background: 'rgba(49, 93, 67, 0.07)',
+                  color: '#2c4a38',
+                  fontSize: '12.5px',
+                  lineHeight: 1.5,
+                }}
+              >
+                {policyNotice === 'terms'
+                  ? 'Điều khoản sử dụng: Food Spot là ứng dụng khám phá và tổng hợp địa điểm ẩm thực từ video review công khai phục vụ mục đích học tập & trải nghiệm bản đồ ẩm thực.'
+                  : 'Chính sách bảo mật: Tài khoản, mật khẩu (băm Argon2) và danh sách video/địa điểm đã lưu chỉ dùng cho chức năng cá nhân hóa trong ứng dụng, không chia sẻ cho bên thứ ba.'}
+              </p>
+            )}
 
             {error && (
               <p className="login-error" role="alert">

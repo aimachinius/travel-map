@@ -37,7 +37,8 @@ export interface RoutePoint {
   name?: string
 }
 
-// Bộ nhớ đệm Route Cache để tránh gọi lặp lại khi người dùng bấm qua lại giữa các quán
+// Bộ nhớ đệm Route Cache (giới hạn 200 phần tử) để tránh gọi lặp lại khi người dùng bấm qua lại giữa các quán
+const MAX_ROUTE_CACHE_SIZE = 200
 const routeCache = new Map<string, RouteResult>()
 
 /**
@@ -152,17 +153,12 @@ async function fetchOsrmRaw(
   // LƯU Ý OSRM: Kinh độ (lng) trước, Vĩ độ (lat) sau
   const coordParam = `${origin.lng.toFixed(6)},${origin.lat.toFixed(6)};${dest.lng.toFixed(6)},${dest.lat.toFixed(6)}`
 
-  // Danh sách URL ưu tiên và fallback
+  // Danh sách URL ưu tiên và fallback đúng theo profile phương tiện (không fallback đi bộ sang tuyến ô tô)
   const endpoints: string[] = []
   if (vehicle === 'foot') {
     endpoints.push(
       `https://routing.openstreetmap.de/routed-foot/route/v1/walking/${coordParam}?overview=full&geometries=geojson&steps=true`,
-      `https://router.project-osrm.org/route/v1/driving/${coordParam}?overview=full&geometries=geojson&steps=true`,
-    )
-  } else if (vehicle === 'motorcycle') {
-    endpoints.push(
-      `https://routing.openstreetmap.de/routed-car/route/v1/driving/${coordParam}?overview=full&geometries=geojson&steps=true`,
-      `https://router.project-osrm.org/route/v1/driving/${coordParam}?overview=full&geometries=geojson&steps=true`,
+      `https://router.project-osrm.org/route/v1/foot/${coordParam}?overview=full&geometries=geojson&steps=true`,
     )
   } else {
     endpoints.push(
@@ -267,7 +263,11 @@ export async function getRouteDirections(
     vehicle,
   }
 
-  // Lưu vào cache
+  // Lưu vào cache (giới hạn dung lượng để không rò rỉ bộ nhớ)
+  if (routeCache.size >= MAX_ROUTE_CACHE_SIZE) {
+    const oldestKey = routeCache.keys().next().value
+    if (oldestKey) routeCache.delete(oldestKey)
+  }
   routeCache.set(cacheKey, result)
   return result
 }

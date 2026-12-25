@@ -9,15 +9,10 @@ export default function Login() {
   const [showPassword, setShowPassword] = useState(false)
   const [rememberMe, setRememberMe] = useState(true)
   const [error, setError] = useState('')
+  const [infoMessage, setInfoMessage] = useState('')
   const [loading, setLoading] = useState(false)
 
   const navigate = useNavigate()
-
-  const fillDemoAccount = () => {
-    setEmail('admin')
-    setPassword('password123')
-    setError('')
-  }
 
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
@@ -168,7 +163,7 @@ export default function Login() {
 
           <form className="login-form" onSubmit={handleSubmit} noValidate>
             <div className="login-field">
-              <label htmlFor="login-email">Email</label>
+              <label htmlFor="login-email">Email hoặc tên đăng nhập</label>
               <div className="login-input-wrap">
                 <svg className="login-input-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
                   <path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2Z" />
@@ -177,9 +172,9 @@ export default function Login() {
 
                 <input
                   id="login-email"
-                  type="email"
-                  placeholder="name@example.com"
-                  autoComplete="email"
+                  type="text"
+                  placeholder="name@example.com hoặc username"
+                  autoComplete="username"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                 />
@@ -237,10 +232,37 @@ export default function Login() {
                 <span>Ghi nhớ đăng nhập</span>
               </label>
 
-              <Link to="/forgot-password" className="login-forgot">
+              <button
+                type="button"
+                className="login-forgot"
+                style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', font: 'inherit' }}
+                onClick={() => {
+                  setError('')
+                  setInfoMessage(
+                    'Chức năng khôi phục mật khẩu qua email chưa được kích hoạt trong bản thử nghiệm. Vui lòng tạo tài khoản mới hoặc liên hệ quản trị viên.',
+                  )
+                }}
+              >
                 Quên mật khẩu?
-              </Link>
+              </button>
             </div>
+
+            {infoMessage && (
+              <p
+                role="status"
+                style={{
+                  margin: '0',
+                  padding: '10px 12px',
+                  borderRadius: '10px',
+                  background: 'rgba(49, 93, 67, 0.08)',
+                  color: '#2c4a38',
+                  fontSize: '13px',
+                  lineHeight: 1.45,
+                }}
+              >
+                {infoMessage}
+              </p>
+            )}
 
             {error && (
               <p className="login-error" role="alert">
@@ -256,31 +278,6 @@ export default function Login() {
                   <path d="m13 5 7 7-7 7" />
                 </svg>
               )}
-            </button>
-
-            {/* Nút đăng nhập nhanh bằng tài khoản mẫu */}
-            <button
-              type="button"
-              onClick={fillDemoAccount}
-              style={{
-                marginTop: '12px',
-                background: 'rgba(49, 93, 67, 0.08)',
-                border: '1px dashed #315d43',
-                borderRadius: '10px',
-                padding: '10px 14px',
-                color: '#315d43',
-                fontWeight: 600,
-                fontSize: '13px',
-                cursor: 'pointer',
-                width: '100%',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: '8px',
-                transition: 'background 0.2s ease',
-              }}
-            >
-              <span>⚡</span> Nhấp để điền tài khoản dùng thử (demo@foodspot.vn)
             </button>
           </form>
 

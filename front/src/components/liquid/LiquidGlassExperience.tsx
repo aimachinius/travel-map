@@ -307,19 +307,22 @@ export default function LiquidGlassExperience({ isActive = true }: LiquidGlassEx
     : currentVideo
 
   // Đồng bộ video đang phát khi activePlaylist thay đổi mà không gây cascading render
+  // Đảm bảo luôn có video hiển thị hợp lệ khi đổi playlist ở Explore Mode
   // Lưu ý: ở chế độ 'nearby' giữ nguyên tâm camera tại ghim hồng (GPS / tâm khu vực), không tự kéo sang quán đầu tiên
-  if (
-    !isPlaceReviewMode &&
-    activePlaylist.length > 0 &&
-    !activePlaylist.some((p) => p.id === currentVideo?.id)
-  ) {
-    const first = activePlaylist[0]
-    setCurrentIndex(0)
-    setCurrentVideo(first)
-    if (filterMode !== 'nearby') {
-      setTargetLocation({ lat: first.lat, lng: first.lng })
+  useEffect(() => {
+    if (
+      !isPlaceReviewMode &&
+      activePlaylist.length > 0 &&
+      !activePlaylist.some((p) => p.id === currentVideo?.id)
+    ) {
+      const first = activePlaylist[0]
+      setCurrentIndex(0)
+      setCurrentVideo(first)
+      if (filterMode !== 'nearby') {
+        setTargetLocation({ lat: first.lat, lng: first.lng })
+      }
     }
-  }
+  }, [isPlaceReviewMode, activePlaylist, currentVideo?.id, filterMode])
 
   // Tải thêm trang tiếp theo cho tab Nổi bật khi người dùng lướt gần cuối danh sách
   const loadMoreHotPlaces = useCallback(async () => {
@@ -551,13 +554,23 @@ export default function LiquidGlassExperience({ isActive = true }: LiquidGlassEx
 
     if (existingVidIdx >= 0) {
       const targetSpot = savedSpots[existingVidIdx]
+      const prevSpots = savedSpots
       setSavedSpots((prev) => prev.filter((_, idx) => idx !== existingVidIdx))
-      savedApi.toggleSaveVideo(targetSpot.videoId || targetSpot.id, true).catch(() => {})
       showToast(
         'info',
         'Đã bỏ lưu video',
         `Đã gỡ video review "${displayedVideo.locationName || displayedVideo.title}" khỏi danh sách`,
       )
+      savedApi.toggleSaveVideo(targetSpot.videoId || targetSpot.id, true).catch((err: any) => {
+        setSavedSpots(prevSpots)
+        showToast(
+          'error',
+          'Không thể bỏ lưu video',
+          err?.status === 401
+            ? 'Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại.'
+            : 'Đã khôi phục lại trạng thái trước đó do lỗi kết nối.',
+        )
+      })
     } else {
       const cleanAddr = cleanSavedAddr(displayedVideo.address || displayedVideo.desc)
       const cleanAuthor = displayedVideo.author
@@ -580,13 +593,25 @@ export default function LiquidGlassExperience({ isActive = true }: LiquidGlassEx
         author: cleanAuthor,
         thumbnailUrl: displayedVideo.thumbnailUrl,
       }
+      const prevSpots = savedSpots
       setSavedSpots((prev) => [newSpot, ...prev])
-      savedApi.toggleSaveVideo(displayedVideo.videoId || displayedVideo.id, false).catch(() => {})
       showToast(
         'success',
         'Đã lưu video',
         `Đã thêm video review "${displayedVideo.locationName || displayedVideo.title}" vào mục Video đã lưu`,
       )
+      savedApi.toggleSaveVideo(displayedVideo.videoId || displayedVideo.id, false).catch((err: any) => {
+        setSavedSpots(prevSpots)
+        showToast(
+          'error',
+          'Không thể lưu video',
+          err?.status === 401
+            ? 'Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại.'
+            : err?.status === 404
+              ? 'Video này chưa tồn tại trong hệ thống để lưu.'
+              : 'Đã hoàn tác do lỗi kết nối máy chủ.',
+        )
+      })
     }
   }, [displayedVideo, savedSpots, showToast])
 
@@ -600,15 +625,25 @@ export default function LiquidGlassExperience({ isActive = true }: LiquidGlassEx
 
     const placeId = displayedVideo.placeId
     const exists = savedPlaces.some((p) => p.placeId === placeId)
+    const prevPlaces = savedPlaces
 
     if (exists) {
       setSavedPlaces((prev) => prev.filter((p) => p.placeId !== placeId))
-      placesApi.unsavePlace(placeId).catch(() => {})
       showToast(
         'info',
         'Đã bỏ lưu địa điểm',
         `Đã gỡ "${displayedVideo.locationName}" khỏi mục Địa điểm đã lưu`,
       )
+      placesApi.unsavePlace(placeId).catch((err: any) => {
+        setSavedPlaces(prevPlaces)
+        showToast(
+          'error',
+          'Không thể bỏ lưu địa điểm',
+          err?.status === 401
+            ? 'Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại.'
+            : 'Đã hoàn tác do lỗi kết nối máy chủ.',
+        )
+      })
     } else {
       const cleanAddr = cleanSavedAddr(displayedVideo.address || displayedVideo.desc)
       setSavedPlaces((prev) => [
@@ -627,12 +662,21 @@ export default function LiquidGlassExperience({ isActive = true }: LiquidGlassEx
         },
         ...prev,
       ])
-      placesApi.savePlace(placeId).catch(() => {})
       showToast(
         'success',
         'Đã lưu địa điểm',
         `Đã thêm "${displayedVideo.locationName}" vào mục Địa điểm đã lưu`,
       )
+      placesApi.savePlace(placeId).catch((err: any) => {
+        setSavedPlaces(prevPlaces)
+        showToast(
+          'error',
+          'Không thể lưu địa điểm',
+          err?.status === 401
+            ? 'Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại.'
+            : 'Đã hoàn tác do lỗi kết nối máy chủ.',
+        )
+      })
     }
   }, [displayedVideo, savedPlaces, showToast])
 
@@ -640,10 +684,14 @@ export default function LiquidGlassExperience({ isActive = true }: LiquidGlassEx
   const handleUnsaveSpot = useCallback(
     (spotId: string) => {
       const target = savedSpots.find((s) => s.id === spotId || s.videoId === spotId)
+      const prevSpots = savedSpots
       setSavedSpots((prev) => prev.filter((s) => s.id !== spotId && s.videoId !== spotId))
       if (target) {
-        savedApi.toggleSaveVideo(target.videoId || target.id, true).catch(() => {})
         showToast('info', 'Đã bỏ lưu video', `Đã gỡ video "${target.locationName || target.title}"`)
+        savedApi.toggleSaveVideo(target.videoId || target.id, true).catch(() => {
+          setSavedSpots(prevSpots)
+          showToast('error', 'Lỗi bỏ lưu video', 'Không thể cập nhật trên máy chủ, đã khôi phục lại.')
+        })
       }
     },
     [savedSpots, showToast],
@@ -653,11 +701,15 @@ export default function LiquidGlassExperience({ isActive = true }: LiquidGlassEx
   const handleUnsavePlace = useCallback(
     (placeId: string) => {
       const target = savedPlaces.find((p) => p.placeId === placeId || p.id === placeId)
+      const prevPlaces = savedPlaces
       setSavedPlaces((prev) => prev.filter((p) => p.placeId !== placeId && p.id !== placeId))
-      placesApi.unsavePlace(placeId).catch(() => {})
       if (target) {
         showToast('info', 'Đã bỏ lưu địa điểm', `Đã gỡ "${target.name}" khỏi Địa điểm đã lưu`)
       }
+      placesApi.unsavePlace(placeId).catch(() => {
+        setSavedPlaces(prevPlaces)
+        showToast('error', 'Lỗi bỏ lưu địa điểm', 'Không thể cập nhật trên máy chủ, đã khôi phục lại.')
+      })
     },
     [savedPlaces, showToast],
   )
@@ -1013,7 +1065,9 @@ export default function LiquidGlassExperience({ isActive = true }: LiquidGlassEx
     return () => {
       isCancelled = true
     }
-  }, [isAuthenticated, currentHub.lat, currentHub.lng])
+    // Chỉ tải lại danh sách đã lưu khi trạng thái đăng nhập thay đổi (không refetch khi kéo bản đồ)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAuthenticated])
 
   // Đồng bộ và nhảy đến video/tọa độ tương ứng khi điều hướng từ Trang chủ
   const location = useLocation()
@@ -1144,7 +1198,7 @@ export default function LiquidGlassExperience({ isActive = true }: LiquidGlassEx
       },
       () => {
         setIsLocating(false)
-        showToast('info', 'Vị trí mặc định', 'Không thể lấy GPS, dùng mốc trung tâm Hà Nội.')
+        showToast('info', 'Vị trí mặc định', `Không thể lấy GPS, dùng mốc trung tâm ${POPULAR_HUBS[0].name}.`)
         setCurrentHub(POPULAR_HUBS[0])
         setFilterMode('nearby')
       },
@@ -1161,9 +1215,13 @@ export default function LiquidGlassExperience({ isActive = true }: LiquidGlassEx
     setTimeout(() => navigate('/login'), 600)
   }, [showToast, navigate])
 
+  // Bộ đếm request tránh race-condition khi tìm kiếm nhiều từ khóa liên tiếp
+  const searchReqIdRef = useRef<number>(0)
+
   // Tìm kiếm quán ăn theo từ khóa (tìm trên Tên quán, Địa chỉ, Caption, Lời thoại STT)
   const runKeywordSearch = useCallback(
     async (keyword: string) => {
+      const reqId = ++searchReqIdRef.current
       placeReviewReqIdRef.current += 1
       setPlaceReviewState(null)
       try {
@@ -1175,6 +1233,7 @@ export default function LiquidGlassExperience({ isActive = true }: LiquidGlassEx
           ignore_radius: filterMode === 'trending',
           limit: 50,
         })
+        if (reqId !== searchReqIdRef.current) return
         if (items && items.length > 0) {
           const mapped: VideoPlaylistItem[] = items.map((it) => ({
             id: it.video.platform_video_id || it.video.id,
@@ -1233,6 +1292,7 @@ export default function LiquidGlassExperience({ isActive = true }: LiquidGlassEx
           )
         }
       } catch (err) {
+        if (reqId !== searchReqIdRef.current) return
         console.warn('Lỗi tìm kiếm từ khóa:', err)
         showToast('error', 'Lỗi tìm kiếm', 'Không thể tìm kiếm quán ăn lúc này.')
       }
@@ -1247,6 +1307,31 @@ export default function LiquidGlassExperience({ isActive = true }: LiquidGlassEx
       showToast,
     ],
   )
+
+  // Khi đang lọc theo từ khóa mà người dùng đổi tab (Nổi bật <-> Quanh đây), bán kính hoặc tâm khu vực -> tìm lại đồng bộ
+  const prevSearchFiltersRef = useRef({
+    filterMode,
+    selectedRadius,
+    lat: currentHub.lat,
+    lng: currentHub.lng,
+  })
+  useEffect(() => {
+    const prev = prevSearchFiltersRef.current
+    const changed =
+      prev.filterMode !== filterMode ||
+      prev.selectedRadius !== selectedRadius ||
+      prev.lat !== currentHub.lat ||
+      prev.lng !== currentHub.lng
+    prevSearchFiltersRef.current = {
+      filterMode,
+      selectedRadius,
+      lat: currentHub.lat,
+      lng: currentHub.lng,
+    }
+    if (changed && activeSearchQuery.trim()) {
+      runKeywordSearch(activeSearchQuery.trim())
+    }
+  }, [activeSearchQuery, filterMode, selectedRadius, currentHub.lat, currentHub.lng, runKeywordSearch])
 
   // Xử lý gửi link tìm kiếm / phân tích AI HOẶC tìm quán theo từ khóa
   const handleSearchSubmit = async (url: string) => {

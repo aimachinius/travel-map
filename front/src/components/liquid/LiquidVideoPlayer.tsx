@@ -455,38 +455,49 @@ export default function LiquidVideoPlayer({
         c7: '#ff9500',
       }
 
-  const [, setOembedVersion] = useState<number>(0)
+  const [oembedVersion, setOembedVersion] = useState<number>(0)
   const currentPoster = useMemo(() => {
+    void oembedVersion
     if (!currentVideo) return null
+    if (currentVideo.thumbnailUrl && /^https?:\/\//i.test(currentVideo.thumbnailUrl)) {
+      return currentVideo.thumbnailUrl
+    }
     const targetUrl = currentVideo.url || `https://www.tiktok.com/@tiktok/video/${currentVideo.id}`
     return oembedThumbnailCache.get(targetUrl) || null
-  }, [currentVideo])
+  }, [currentVideo, oembedVersion])
 
   // Quản lý trạng thái chuyển đổi Video, Ambient Canvas và Instant Poster Shell
   useEffect(() => {
     if (!currentVideo) return
 
     const targetUrl = currentVideo.url || `https://www.tiktok.com/@tiktok/video/${currentVideo.id}`
-    const cachedThumb = oembedThumbnailCache.get(targetUrl)
+    const knownThumb =
+      (currentVideo.thumbnailUrl && /^https?:\/\//i.test(currentVideo.thumbnailUrl)
+        ? currentVideo.thumbnailUrl
+        : undefined) || oembedThumbnailCache.get(targetUrl)
 
     const canvas = canvasRef.current
     if (canvas) {
       const ctx = canvas.getContext('2d')
       if (ctx) {
-        if (cachedThumb) {
+        if (knownThumb) {
           const img = new Image()
           img.crossOrigin = 'anonymous'
           img.onload = () => {
             ctx.clearRect(0, 0, canvas.width, canvas.height)
             ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
           }
-          img.src = cachedThumb
+          img.src = knownThumb
         } else {
           const oembedApi = `https://www.tiktok.com/oembed?url=${encodeURIComponent(targetUrl)}`
           fetch(oembedApi)
             .then((res) => (res.ok ? res.json() : null))
             .then((data) => {
               if (data?.thumbnail_url) {
+                if (oembedThumbnailCache.size >= 200) {
+                  const oldestKey = oembedThumbnailCache.keys().next().value
+                  if (oldestKey) oembedThumbnailCache.delete(oldestKey)
+                }
                 oembedThumbnailCache.set(targetUrl, data.thumbnail_url)
                 setOembedVersion((v) => v + 1)
                 const img = new Image()
@@ -504,9 +515,10 @@ export default function LiquidVideoPlayer({
     }
   }, [currentVideo])
 
-  // Tải trước ảnh Poster (Thumbnail) ngầm cho video tiếp theo để khi lướt là có hình ngay (0ms)
+  // Tải trước ảnh Poster (Thumbnail) ngầm cho video tiếp theo khi Backend chưa trả sẵn thumbnailUrl
   useEffect(() => {
     slidingWindow.forEach(({ item }) => {
+      if (item.thumbnailUrl && /^https?:\/\//i.test(item.thumbnailUrl)) return
       const targetUrl = item.url || `https://www.tiktok.com/@tiktok/video/${item.id}`
       if (!oembedThumbnailCache.has(targetUrl)) {
         const oembedApi = `https://www.tiktok.com/oembed?url=${encodeURIComponent(targetUrl)}`
@@ -514,6 +526,10 @@ export default function LiquidVideoPlayer({
           .then((res) => (res.ok ? res.json() : null))
           .then((data) => {
             if (data?.thumbnail_url) {
+              if (oembedThumbnailCache.size >= 200) {
+                const oldestKey = oembedThumbnailCache.keys().next().value
+                if (oldestKey) oembedThumbnailCache.delete(oldestKey)
+              }
               oembedThumbnailCache.set(targetUrl, data.thumbnail_url)
             }
           })
