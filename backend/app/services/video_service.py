@@ -11,6 +11,13 @@ from app.models.video_place_match import VideoPlaceMatch
 from app.schemas.video import VideoSubmitRequest
 
 
+def extract_author_from_url(video_url: str) -> str | None:
+    match = re.search(r"tiktok\.com/@([a-zA-Z0-9._-]+)", video_url)
+    if match:
+        return match.group(1)
+    return None
+
+
 def extract_video_info(video_url: str) -> tuple[str, str]:
     if "tiktok.com" in video_url:
         platform = "tiktok"
@@ -52,6 +59,8 @@ async def submit_video(
     video_url = str(data.video_url).strip()
     platform, platform_video_id = extract_video_info(video_url)
 
+    author_name = extract_author_from_url(video_url)
+
     # 1. Get or Create Video
     video = db.scalar(
         select(Video).where(
@@ -65,20 +74,35 @@ async def submit_video(
             platform=platform,
             platform_video_id=platform_video_id,
             video_url=video_url,
+            author_name=author_name,
         )
         db.add(video)
         db.flush()
+    elif author_name and not video.author_name:
+        video.author_name = author_name
+        db.flush()
 
-    # 2. Kiểm tra nếu đã có kết quả phân tích COMPLETED trước đó
+    # 2. Kiểm tra nếu đã có kết quả phân tích COMPLETED có địa điểm trước đó
     if not force_reanalyze:
         completed_run = db.scalar(
             select(AnalysisRun).where(
                 AnalysisRun.video_id == video.id,
                 AnalysisRun.status == "COMPLETED",
+                AnalysisRun.result_place_id.isnot(None),
             ).order_by(AnalysisRun.created_at.desc()).limit(1)
         )
         if completed_run is not None:
             return video, completed_run, True
+
+        # 2b. Chặn gửi trùng khi video đang PENDING hoặc PROCESSING
+        inflight_run = db.scalar(
+            select(AnalysisRun).where(
+                AnalysisRun.video_id == video.id,
+                AnalysisRun.status.in_(["PENDING", "PROCESSING"]),
+            ).order_by(AnalysisRun.created_at.desc()).limit(1)
+        )
+        if inflight_run is not None:
+            return video, inflight_run, False
 
     # 3. Tạo analysis_runs mới với priority = 1, trigger_source = USER_SUBMIT
     analysis_run = AnalysisRun(

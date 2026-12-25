@@ -1,5 +1,22 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { DrawerMode, SavedFoodSpotItem, VideoPlaylistItem } from './types'
+import { videosApi } from '../../services/api'
+
+interface HistoryEntry {
+  id: string
+  submitted_url: string
+  status: string
+  created_at: string
+  error_message?: string | null
+  restaurant?: {
+    id: string
+    name: string
+    address?: string | null
+    latitude?: number | null
+    longitude?: number | null
+    category?: string | null
+  } | null
+}
 
 export interface SavedPlaceItem {
   id: string
@@ -10,6 +27,8 @@ export interface SavedPlaceItem {
   lng: number
   category: string
   icon: string
+  thumbnailUrl?: string
+  videoCount?: number
   videos: SavedFoodSpotItem[]
 }
 
@@ -17,64 +36,83 @@ interface LiquidDrawerProps {
   mode: DrawerMode | null
   playlist: VideoPlaylistItem[]
   savedSpots?: SavedFoodSpotItem[]
+  savedPlaces?: SavedPlaceItem[]
   onClose: () => void
   onSelectPlaylistItem: (index: number) => void
   onSelectSavedSpot?: (spot: SavedFoodSpotItem) => void
   onSelectSavedPlace?: (place: SavedPlaceItem) => void
   onUnsaveSpot?: (spotId: string) => void
+  onUnsavePlace?: (placeId: string) => void
+  onSelectHistoryPlace?: (item: {
+    url: string
+    name: string
+    address: string
+    lat: number
+    lng: number
+    placeId: string
+  }) => void
 }
 
 export default function LiquidDrawer({
   mode,
   playlist,
   savedSpots = [],
+  savedPlaces = [],
   onClose,
   onSelectPlaylistItem,
   onSelectSavedSpot,
   onSelectSavedPlace,
   onUnsaveSpot,
+  onUnsavePlace,
+  onSelectHistoryPlace,
 }: LiquidDrawerProps) {
   // 2 Option lựa chọn xem trong Bảng lưu: Video đã lưu HOẶC Địa điểm đã lưu (lọc ngược từ video)
   const [viewOption, setViewOption] = useState<'videos' | 'places'>('videos')
+  const [historyItems, setHistoryItems] = useState<HistoryEntry[]>([])
+  const [historyLoading, setHistoryLoading] = useState(false)
   const isOpen = mode !== null
 
-  // Lọc ngược lại từ danh sách video đã lưu ra danh sách các Địa điểm quán ăn duy nhất
-  const savedPlacesList = useMemo<SavedPlaceItem[]>(() => {
-    const map = new Map<string, SavedPlaceItem>()
-
-    for (const spot of savedSpots) {
-      const key =
-        spot.placeId ||
-        `${spot.lat.toFixed(4)},${spot.lng.toFixed(4)}` ||
-        spot.locationName
-
-      const existing = map.get(key)
-      if (existing) {
-        existing.videos.push(spot)
-      } else {
-        map.set(key, {
-          id: key,
-          placeId: spot.placeId,
-          name: spot.locationName,
-          address: spot.desc || 'Địa điểm ẩm thực',
-          lat: spot.lat,
-          lng: spot.lng,
-          category: spot.category,
-          icon: spot.icon || '📍',
-          videos: [spot],
-        })
-      }
+  useEffect(() => {
+    if (mode !== 'history') return
+    let cancelled = false
+    setHistoryLoading(true)
+    videosApi
+      .getAnalysisHistory()
+      .then((rows) => {
+        if (!cancelled && Array.isArray(rows)) {
+          setHistoryItems(rows as unknown as HistoryEntry[])
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setHistoryLoading(false)
+      })
+    return () => {
+      cancelled = true
     }
+  }, [mode])
 
-    return Array.from(map.values())
-  }, [savedSpots])
+  // Danh sách Địa điểm đã lưu độc lập 100% từ bảng saved_places (tách bạch với Video đã lưu)
+  const savedPlacesList = useMemo<SavedPlaceItem[]>(() => {
+    return savedPlaces
+      .filter((p) => Boolean(p.placeId || p.id))
+      .map((p) => {
+        const key = p.placeId || p.id
+        const matchFromPlaylist = playlist.find((item) => item.placeId === key)
+        return {
+          ...p,
+          thumbnailUrl: p.thumbnailUrl || matchFromPlaylist?.thumbnailUrl,
+          videoCount: p.videoCount || matchFromPlaylist?.videoCount || 0,
+        }
+      })
+  }, [savedPlaces, playlist])
 
   const getHeaderInfo = () => {
     switch (mode) {
       case 'saved-spots':
         return {
-          title: 'Bộ Sưu Tập Món & Quán',
-          subtitle: `${savedSpots.length} video review & ${savedPlacesList.length} địa điểm đã lưu`,
+          title: 'Đã lưu',
+          subtitle: '',
           icon: (
             <svg
               viewBox="0 0 24 24"
@@ -113,8 +151,8 @@ export default function LiquidDrawer({
         }
       case 'history':
         return {
-          title: 'Lịch Sử Phân Tích',
-          subtitle: 'Nhật ký các video TikTok và vị trí đã trích xuất',
+          title: 'Lịch Sử Tìm Kiếm',
+          subtitle: `${historyItems.length} video bạn từng dán link tìm kiếm`,
           icon: (
             <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2">
               <polyline points="1 4 1 10 7 10" />
@@ -143,7 +181,7 @@ export default function LiquidDrawer({
             <div className="drawer-icon-badge">{icon}</div>
             <div>
               <h3 className="drawer-title">{title}</h3>
-              <p className="drawer-subtitle">{subtitle}</p>
+              {subtitle && <p className="drawer-subtitle">{subtitle}</p>}
             </div>
           </div>
           <button
@@ -159,9 +197,9 @@ export default function LiquidDrawer({
           </button>
         </div>
 
-        {/* 2 Option Lựa Chọn Cho Bảng Lưu: Video Đã Lưu vs Địa Điểm Đã Lưu */}
+        {/* 2 Tab phân tách rõ: Video (saved_videos) vs Địa điểm (saved_places) */}
         {mode === 'saved-spots' && (
-          <div className="drawer-filter-pills" role="tablist" aria-label="Chế độ xem bộ sưu tập">
+          <div className="drawer-filter-pills" role="tablist" aria-label="Danh mục đã lưu">
             <button
               type="button"
               role="tab"
@@ -169,7 +207,10 @@ export default function LiquidDrawer({
               className={`drawer-pill ${viewOption === 'videos' ? 'active' : ''}`}
               onClick={() => setViewOption('videos')}
             >
-              📹 Video đã lưu ({savedSpots.length})
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z" />
+              </svg>
+              <span>Video ({savedSpots.length})</span>
             </button>
             <button
               type="button"
@@ -178,139 +219,161 @@ export default function LiquidDrawer({
               className={`drawer-pill ${viewOption === 'places' ? 'active' : ''}`}
               onClick={() => setViewOption('places')}
             >
-              📍 Địa điểm đã lưu ({savedPlacesList.length})
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
+              </svg>
+              <span>Địa điểm ({savedPlacesList.length})</span>
             </button>
           </div>
         )}
 
         <div className="drawer-body">
           {/* ============================================================== */}
-          {/* 1. BẢNG LƯU: OPTION 1 - VIDEO ĐÃ LƯU                           */}
+          {/* 1. TAB VIDEO ĐÃ LƯU                                            */}
           {/* ============================================================== */}
           {mode === 'saved-spots' && viewOption === 'videos' && (
             <>
               {savedSpots.length === 0 ? (
                 <div className="drawer-empty-state">
-                  <div className="empty-icon">📹</div>
                   <h4 className="empty-title">Chưa có video nào được lưu</h4>
                   <p className="empty-desc">
-                    Khi đang xem video review trên bản đồ, bấm biểu tượng <strong>🔖 Lưu video</strong> để gom vào bộ sưu tập này nhé!
+                    Khi đang xem video review, bấm biểu tượng <strong>trái tim</strong> ở cạnh khung video để lưu lại tại đây.
                   </p>
                 </div>
               ) : (
-                savedSpots.map((spot) => (
-                  <div
-                    key={spot.id}
-                    className="drawer-card liquid-glass saved-spot-card"
-                    onClick={() => {
-                      if (onSelectSavedSpot) {
-                        onSelectSavedSpot(spot)
-                      }
-                      onClose()
-                    }}
-                  >
-                    <div className="drawer-card-icon">{spot.icon || '🍜'}</div>
-                    <div className="drawer-card-info">
-                      <div className="drawer-card-title">{spot.title}</div>
-                      <div className="drawer-card-desc">📍 {spot.locationName}</div>
-                      <div className="drawer-card-meta">
-                        <span className="drawer-card-badge">{spot.category}</span>
+                savedSpots.map((spot) => {
+                  const thumb =
+                    spot.thumbnailUrl ||
+                    playlist.find((p) => p.id === spot.id || (spot.placeId && p.placeId === spot.placeId))
+                      ?.thumbnailUrl
+                  return (
+                    <div
+                      key={spot.id}
+                      className="drawer-card saved-spot-card is-clean-card"
+                      onClick={() => {
+                        if (onSelectSavedSpot) {
+                          onSelectSavedSpot(spot)
+                        }
+                        onClose()
+                      }}
+                    >
+                      {thumb ? (
+                        <img
+                          src={thumb}
+                          alt={spot.locationName || spot.title}
+                          className="drawer-card-thumb"
+                          referrerPolicy="no-referrer"
+                          onError={(e) => {
+                            ;(e.currentTarget as HTMLImageElement).style.display = 'none'
+                          }}
+                        />
+                      ) : (
+                        <div className="drawer-card-icon-svg" aria-hidden="true">
+                          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2">
+                            <polygon points="5 3 19 12 5 21 5 3" />
+                          </svg>
+                        </div>
+                      )}
+                      <div className="drawer-card-info">
+                        <div className="drawer-card-title">{spot.locationName || spot.title}</div>
+                        {spot.desc && <div className="drawer-card-desc is-multiline">{spot.desc}</div>}
                         {spot.author && (
-                          <span className="drawer-author-tag">@{spot.author}</span>
+                          <div className="drawer-card-meta">
+                            <span className="drawer-author-tag">@{spot.author.replace(/^@/, '')}</span>
+                          </div>
                         )}
                       </div>
-                    </div>
-                    <div
-                      className="drawer-card-actions"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <button
-                        type="button"
-                        className="drawer-action-btn map-btn"
-                        title="Xem video và định vị quán trên bản đồ"
-                        onClick={() => {
-                          if (onSelectSavedSpot) {
-                            onSelectSavedSpot(spot)
-                          }
-                          onClose()
-                        }}
-                      >
-                        ▶️ Xem ngay
-                      </button>
                       {onUnsaveSpot && (
                         <button
                           type="button"
                           className="drawer-action-btn unsave-btn"
                           title="Bỏ lưu video"
                           aria-label="Bỏ lưu video"
-                          onClick={() => onUnsaveSpot(spot.id)}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            onUnsaveSpot(spot.id)
+                          }}
                         >
                           ✕
                         </button>
                       )}
                     </div>
-                  </div>
-                ))
+                  )
+                })
               )}
             </>
           )}
 
           {/* ============================================================== */}
-          {/* 2. BẢNG LƯU: OPTION 2 - ĐỊA ĐIỂM ĐÃ LƯU (LỌC NGƯỢC TỪ VIDEO)   */}
+          {/* 2. TAB ĐỊA ĐIỂM ĐÃ LƯU                                         */}
           {/* ============================================================== */}
           {mode === 'saved-spots' && viewOption === 'places' && (
             <>
               {savedPlacesList.length === 0 ? (
                 <div className="drawer-empty-state">
-                  <div className="empty-icon">📍</div>
-                  <h4 className="empty-title">Chưa có địa điểm nào trong danh sách</h4>
+                  <h4 className="empty-title">Chưa có địa điểm nào được lưu</h4>
                   <p className="empty-desc">
-                    Lưu các video review TikTok thì địa điểm tương ứng sẽ tự động xuất hiện tại đây!
+                    Bấm vào ghim quán trên bản đồ rồi chọn biểu tượng <strong>đánh dấu</strong> trên thẻ thông tin để lưu quán tại đây.
                   </p>
                 </div>
               ) : (
-                savedPlacesList.map((place) => (
-                  <div
-                    key={place.id}
-                    className="drawer-card liquid-glass saved-spot-card saved-place-grouped-card"
-                    onClick={() => {
-                      if (onSelectSavedPlace) {
-                        onSelectSavedPlace(place)
-                      }
-                      onClose()
-                    }}
-                  >
-                    <div className="drawer-card-icon">{place.icon}</div>
-                    <div className="drawer-card-info">
-                      <div className="drawer-card-title">{place.name}</div>
-                      <div className="drawer-card-desc">{place.address}</div>
-                      <div className="drawer-card-meta">
-                        <span className="drawer-card-badge">{place.category}</span>
-                        <span className="drawer-video-count-badge">
-                          🎬 {place.videos.length} video review
-                        </span>
-                      </div>
-                    </div>
+                savedPlacesList.map((place) => {
+                  const vidCount = place.videoCount || 0
+                  return (
                     <div
-                      className="drawer-card-actions"
-                      onClick={(e) => e.stopPropagation()}
+                      key={place.id}
+                      className="drawer-card saved-spot-card is-clean-card"
+                      onClick={() => {
+                        if (onSelectSavedPlace) {
+                          onSelectSavedPlace(place)
+                        }
+                        onClose()
+                      }}
                     >
-                      <button
-                        type="button"
-                        className="drawer-action-btn map-btn"
-                        title="Bay tới quán trên bản đồ"
-                        onClick={() => {
-                          if (onSelectSavedPlace) {
-                            onSelectSavedPlace(place)
-                          }
-                          onClose()
-                        }}
-                      >
-                        🗺️ Bay tới quán
-                      </button>
+                      {place.thumbnailUrl ? (
+                        <img
+                          src={place.thumbnailUrl}
+                          alt={place.name}
+                          className="drawer-card-thumb"
+                          referrerPolicy="no-referrer"
+                          onError={(e) => {
+                            ;(e.currentTarget as HTMLImageElement).style.display = 'none'
+                          }}
+                        />
+                      ) : (
+                        <div className="drawer-card-icon-svg" aria-hidden="true">
+                          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2">
+                            <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
+                            <circle cx="12" cy="10" r="3" />
+                          </svg>
+                        </div>
+                      )}
+                      <div className="drawer-card-info">
+                        <div className="drawer-card-title">{place.name}</div>
+                        <div className="drawer-card-desc is-multiline">{place.address}</div>
+                        {vidCount >= 2 && (
+                          <div className="drawer-card-meta">
+                            <span className="drawer-video-count-badge">{vidCount} video review</span>
+                          </div>
+                        )}
+                      </div>
+                      {onUnsavePlace && place.placeId && (
+                        <button
+                          type="button"
+                          className="drawer-action-btn unsave-btn"
+                          title="Bỏ lưu địa điểm"
+                          aria-label="Bỏ lưu địa điểm"
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            onUnsavePlace(place.placeId!)
+                          }}
+                        >
+                          ✕
+                        </button>
+                      )}
                     </div>
-                  </div>
-                ))
+                  )
+                })
               )}
             </>
           )}
@@ -342,33 +405,94 @@ export default function LiquidDrawer({
               </div>
             ))}
 
-          {mode === 'history' &&
-            playlist.map((item, idx) => (
-              <div
-                key={item.id}
-                className="drawer-card liquid-glass"
-                onClick={() => {
-                  onSelectPlaylistItem(idx)
-                  onClose()
-                }}
-              >
-                <div className="drawer-card-icon">⚡</div>
-                <div className="drawer-card-info">
-                  <div className="drawer-card-title">
-                    ID: {item.id} ({item.title})
-                  </div>
-                  <div className="drawer-card-desc">
-                    Tọa độ: [{item.lat.toFixed(4)}, {item.lng.toFixed(4)}] • Trạng thái: 200 OK
-                  </div>
+          {mode === 'history' && (
+            <>
+              {historyLoading ? (
+                <div className="drawer-empty-state">
+                  <div className="empty-icon">⏳</div>
+                  <h4 className="empty-title">Đang tải lịch sử tìm kiếm...</h4>
                 </div>
-                <span
-                  className="drawer-card-badge"
-                  style={{ background: 'rgba(255, 0, 127, 0.15)', color: '#ff007f' }}
-                >
-                  Đã quét
-                </span>
-              </div>
-            ))}
+              ) : historyItems.length === 0 ? (
+                <div className="drawer-empty-state">
+                  <div className="empty-icon">🔎</div>
+                  <h4 className="empty-title">Chưa có lịch sử tìm kiếm</h4>
+                  <p className="empty-desc">
+                    Các quán ăn bạn từng dán link TikTok tìm kiếm sẽ tự động lưu lại tại đây để dễ tìm lại.
+                  </p>
+                </div>
+              ) : (
+                historyItems.map((item) => {
+                  const rest = item.restaurant
+                  const hasCoords =
+                    rest && typeof rest.latitude === 'number' && typeof rest.longitude === 'number'
+                  const isUnknown = item.status === 'COMPLETED' && !rest
+                  const timeStr = item.created_at
+                    ? new Date(item.created_at).toLocaleString('vi-VN', {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                        day: '2-digit',
+                        month: '2-digit',
+                      })
+                    : ''
+
+                  let badgeText = 'Đang xử lý'
+                  let badgeBg = 'rgba(2, 132, 199, 0.12)'
+                  let badgeColor = '#0284c7'
+                  if (item.status === 'COMPLETED' && rest) {
+                    badgeText = 'Đã tìm thấy'
+                    badgeBg = 'rgba(22, 163, 74, 0.14)'
+                    badgeColor = '#15803d'
+                  } else if (isUnknown) {
+                    badgeText = 'Không rõ quán'
+                    badgeBg = 'rgba(217, 119, 6, 0.14)'
+                    badgeColor = '#b45309'
+                  } else if (item.status === 'FAILED') {
+                    badgeText = 'Thất bại'
+                    badgeBg = 'rgba(220, 38, 38, 0.14)'
+                    badgeColor = '#dc2626'
+                  }
+
+                  return (
+                    <div
+                      key={item.id}
+                      className="drawer-card liquid-glass"
+                      style={{ cursor: hasCoords ? 'pointer' : 'default' }}
+                      onClick={() => {
+                        if (hasCoords && rest && onSelectHistoryPlace) {
+                          onSelectHistoryPlace({
+                            url: item.submitted_url,
+                            name: rest.name,
+                            address: rest.address || '',
+                            lat: rest.latitude as number,
+                            lng: rest.longitude as number,
+                            placeId: rest.id,
+                          })
+                          onClose()
+                        }
+                      }}
+                    >
+                      <div className="drawer-card-icon">{rest ? '🍜' : isUnknown ? '❓' : '⚡'}</div>
+                      <div className="drawer-card-info">
+                        <div className="drawer-card-title">
+                          {rest ? rest.name : isUnknown ? 'Không tìm thấy địa điểm' : item.submitted_url}
+                        </div>
+                        <div className="drawer-card-desc">
+                          {rest?.address ? `📍 ${rest.address}` : item.submitted_url}
+                          {timeStr ? ` • ${timeStr}` : ''}
+                        </div>
+                      </div>
+                      <span
+                        className="drawer-card-badge"
+                        style={{ background: badgeBg, color: badgeColor, flexShrink: 0 }}
+                      >
+                        {badgeText}
+                      </span>
+                    </div>
+                  )
+                })
+              )}
+            </>
+          )}
 
           {mode === 'liked-videos' &&
             playlist.map((item, idx) => (

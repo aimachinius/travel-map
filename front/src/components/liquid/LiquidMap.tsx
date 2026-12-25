@@ -12,6 +12,13 @@ interface LiquidMapProps {
   selectedItem?: VideoPlaylistItem | null
   playlist?: VideoPlaylistItem[]
   onSelectPlaylistItem?: (index: number) => void
+  onOpenPlaceReviews?: (item: VideoPlaylistItem) => void
+  isPlaceReviewMode?: boolean
+  placeReviewIndex?: number
+  placeReviewTotal?: number
+  isAuthenticated?: boolean
+  isCurrentSaved?: boolean
+  onToggleSaveCurrent?: () => void
   radiusCircle?: {
     lat: number
     lng: number
@@ -21,8 +28,41 @@ interface LiquidMapProps {
   transitionTimestamp?: number
   routeData?: RouteResult | null
   routeOrigin?: RoutePoint | null
+  isPickingOrigin?: boolean
   onStartRouting?: (item: VideoPlaylistItem) => void
   onSelectOrigin?: (point: RoutePoint) => void
+  onMoveScanCenter?: (lat: number, lng: number) => void
+}
+
+const FALLBACK_FOOD_IMAGES = [
+  'https://images.unsplash.com/photo-1555939594-58d7cb561ad1?w=360&auto=format&fit=crop&q=80',
+  'https://images.unsplash.com/photo-1504674900247-0877df9cc836?w=360&auto=format&fit=crop&q=80',
+  'https://images.unsplash.com/photo-1565299624946-b28f40a0ae38?w=360&auto=format&fit=crop&q=80',
+  'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?w=360&auto=format&fit=crop&q=80',
+]
+
+function getFallbackFoodPhoto(seed: string): string {
+  let hash = 0
+  for (let i = 0; i < seed.length; i += 1) {
+    hash = (hash * 31 + seed.charCodeAt(i)) >>> 0
+  }
+  return FALLBACK_FOOD_IMAGES[hash % FALLBACK_FOOD_IMAGES.length]
+}
+
+function escapeHtml(raw: string): string {
+  return raw
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+}
+
+function cleanDisplayAddress(raw?: string): string {
+  return (raw || '')
+    .replace(/,\s*\d{5,6}\s*,\s*VNM$/i, '')
+    .replace(/,\s*VNM$/i, '')
+    .trim()
 }
 
 export default function LiquidMap({
@@ -34,13 +74,22 @@ export default function LiquidMap({
   selectedItem,
   playlist = [],
   onSelectPlaylistItem,
+  onOpenPlaceReviews,
+  isPlaceReviewMode = false,
+  placeReviewIndex = 0,
+  placeReviewTotal = 0,
+  isAuthenticated = false,
+  isCurrentSaved = false,
+  onToggleSaveCurrent,
   radiusCircle = null,
   fromCloudTransition = false,
   transitionTimestamp,
   routeData = null,
   routeOrigin = null,
+  isPickingOrigin = false,
   onStartRouting: _onStartRouting,
   onSelectOrigin,
+  onMoveScanCenter,
 }: LiquidMapProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const mapInstanceRef = useRef<L.Map | null>(null)
@@ -48,6 +97,18 @@ export default function LiquidMap({
   const markersLayerRef = useRef<L.LayerGroup | null>(null)
   const radiusLayerRef = useRef<L.LayerGroup | null>(null)
   const routeLayerRef = useRef<L.LayerGroup | null>(null)
+  const onOpenPlaceReviewsRef = useRef(onOpenPlaceReviews)
+  const onToggleSaveCurrentRef = useRef(onToggleSaveCurrent)
+  const shouldOpenPopupForKeyRef = useRef<string | null>(null)
+  const wasActivePopupOpenRef = useRef<boolean>(false)
+
+  useEffect(() => {
+    onOpenPlaceReviewsRef.current = onOpenPlaceReviews
+  }, [onOpenPlaceReviews])
+
+  useEffect(() => {
+    onToggleSaveCurrentRef.current = onToggleSaveCurrent
+  }, [onToggleSaveCurrent])
   const initialCenterRef = useRef<[number, number]>(
     targetLocation ? [targetLocation.lat, targetLocation.lng] : center,
   )
@@ -58,6 +119,7 @@ export default function LiquidMap({
   // chỉ khi mây tan ra tầm 50% màn hình thì mới bắt đầu bật hiển thị và nhảy lên
   const [prevTimestamp, setPrevTimestamp] = useState<number | undefined>(transitionTimestamp)
   const [markersVisible, setMarkersVisible] = useState<boolean>(() => !fromCloudTransition)
+  const [mapZoom, setMapZoom] = useState<number>(zoom)
   const hasEntranceAnimationPlayedRef = useRef(false)
   const lastHandledTransitionRef = useRef<number | undefined>(undefined)
 
@@ -90,25 +152,7 @@ export default function LiquidMap({
     }
   }, [fromCloudTransition, transitionTimestamp])
 
-  // Điều hướng bản đồ:
-  // - Khi chuyển từ trang Danh sách quán sang (transitionTimestamp mới): setView tọa độ mục tiêu dưới tầng mây
-  // - Khi đã ở trong map và nhấn đổi điểm: chỉ lướt nhẹ panTo, tuyệt đối không nhảy zoom lại
-  // - Nếu đang bật vẽ lộ trình OSRM thì nhường việc căn góc nhìn cho route fitBounds
-  useEffect(() => {
-    const map = mapInstanceRef.current
-    if (!map || !targetLocation) return
-
-    if (routeData) return
-
-    if (transitionTimestamp && transitionTimestamp !== lastHandledTransitionRef.current) {
-      lastHandledTransitionRef.current = transitionTimestamp
-      map.setView([targetLocation.lat, targetLocation.lng], 14.5)
-    } else {
-      map.panTo([targetLocation.lat, targetLocation.lng], { animate: true, duration: 0.5 })
-    }
-  }, [transitionTimestamp, targetLocation, routeData])
-
-  const cartoApiKey = import.meta.env.VITE_CARTO_API_KEY
+  // Đã hợp nhất điều hướng bản đồ vào một useEffect duy nhất phía dưới để tránh xung đột panTo/flyTo
 
   // Khởi tạo Leaflet Map
   useEffect(() => {
@@ -130,6 +174,14 @@ export default function LiquidMap({
       })
       .addTo(map)
 
+    const osmLayer = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxNativeZoom: 19,
+      maxZoom: 20,
+      keepBuffer: 6,
+      updateWhenIdle: false,
+    }).addTo(map)
+    tileLayerRef.current = osmLayer
+
     const markersGroup = L.layerGroup().addTo(map)
     markersLayerRef.current = markersGroup
     const radiusGroup = L.layerGroup().addTo(map)
@@ -137,6 +189,11 @@ export default function LiquidMap({
     const routeGroup = L.layerGroup().addTo(map)
     routeLayerRef.current = routeGroup
     mapInstanceRef.current = map
+
+    const handleZoomEnd = () => {
+      setMapZoom(map.getZoom())
+    }
+    map.on('zoomend', handleZoomEnd)
 
     const handleResize = () => {
       map.invalidateSize()
@@ -162,55 +219,7 @@ export default function LiquidMap({
     }
   }, [])
 
-  // Cập nhật tile layer (Dark / Standard)
-  // ĐẶC BIỆT: Khắc phục lỗi màn hình trắng khi zoom gần:
-  // Carto tiles chỉ hỗ trợ native zoom đến 18 (zoom 19+ trả về 403 Forbidden).
-  // Đặt maxNativeZoom: 18 và maxZoom: 20 để Leaflet tự động phóng to mượt mà không bị trắng màn hình.
-  useEffect(() => {
-    const map = mapInstanceRef.current
-    if (!map) return
-
-    if (tileLayerRef.current) {
-      map.removeLayer(tileLayerRef.current)
-    }
-
-    if (tileStyle === 'standard') {
-      // Bản đồ màu sáng tiêu chuẩn giống trang chủ (Carto Voyager)
-      if (cartoApiKey) {
-        tileLayerRef.current = L.tileLayer(
-          `https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png?key=${cartoApiKey}`,
-          {
-            subdomains: 'abcd',
-            maxNativeZoom: 18,
-            maxZoom: 20,
-          },
-        ).addTo(map)
-      } else {
-        tileLayerRef.current = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-          maxNativeZoom: 19,
-          maxZoom: 20,
-        }).addTo(map)
-      }
-    } else {
-      // Bản đồ Dark Mode đồng bộ tone Forest Night
-      if (cartoApiKey) {
-        tileLayerRef.current = L.tileLayer(
-          `https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png?key=${cartoApiKey}`,
-          {
-            subdomains: 'abcd',
-            maxNativeZoom: 18,
-            maxZoom: 20,
-          },
-        ).addTo(map)
-      } else {
-        // Fallback OpenStreetMap với CSS Dark Filter
-        tileLayerRef.current = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-          maxNativeZoom: 19,
-          maxZoom: 20,
-        }).addTo(map)
-      }
-    }
-  }, [tileStyle, cartoApiKey])
+  // Không xóa/nạp lại tileLayer khi đổi Sáng/Tối — chỉ đổi CSS filter tức thì (0ms, không bị trắng màn hình)
 
   // Cập nhật Markers trên bản đồ đồng bộ phong cách Food Spot
   useEffect(() => {
@@ -233,70 +242,239 @@ export default function LiquidMap({
       hasEntranceAnimationPlayedRef.current = true
     }
 
+    const shouldCluster = mapZoom < 14 && playlist.length > 1
+    const nonActiveItems: Array<{ item: VideoPlaylistItem; index: number }> = []
+
     playlist.forEach((item, index) => {
       const isActive =
-        targetLocation &&
-        Math.abs(item.lat - targetLocation.lat) < 0.0001 &&
-        Math.abs(item.lng - targetLocation.lng) < 0.0001
+        selectedItem?.placeId && item.placeId
+          ? item.placeId === selectedItem.placeId
+          : Boolean(
+              targetLocation &&
+                Math.abs(item.lat - targetLocation.lat) < 0.0001 &&
+                Math.abs(item.lng - targetLocation.lng) < 0.0001,
+            )
 
       if (!isActive) {
-        const wrapperClass = isInitialEntrance ? 'foodspot-marker-bounce' : 'foodspot-marker-static'
-        const delayStyle = isInitialEntrance
-          ? `style="animation-delay: ${(0.04 + index * 0.04).toFixed(2)}s;"`
-          : ''
-
-        const spotIcon = L.divIcon({
-          className: 'foodspot-marker-container',
-          html: `
-            <div class="${wrapperClass}" ${delayStyle}>
-              <div class="foodspot-marker-pin" style="background: #2f4b36;">
-                <span style="position: absolute; font-size: 11px; transform: rotate(45deg);">${item.icon || '📍'}</span>
-              </div>
-            </div>
-          `,
-          iconSize: [30, 30],
-          iconAnchor: [15, 30],
-          popupAnchor: [0, -30],
-        })
-
-        const marker = L.marker([item.lat, item.lng], { icon: spotIcon })
-        
-        let itemName = item.locationName || item.title || 'Quán ăn ngon'
-        let itemAddr = item.address || item.desc || ''
-        if (itemName.includes(' — ')) {
-          const parts = itemName.split(' — ')
-          itemName = parts[0].trim()
-          if (!itemAddr) itemAddr = parts[1].trim()
-        }
-        const gmapSearch = encodeURIComponent(`${itemName} ${itemAddr}`)
-
-        marker.bindPopup(`
-          <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; min-width: 220px; max-width: 280px; padding: 4px;">
-            <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 5px;">
-              <span style="font-size: 10px; font-weight: 800; color: #166534; background: rgba(34, 197, 94, 0.15); padding: 2px 7px; border-radius: 999px; text-transform: uppercase;">QUÁN ĂN</span>
-              <span style="font-size: 11px; color: #059669; font-weight: 700;">${item.category || 'Món ngon'}</span>
-            </div>
-            <strong style="color: #0f172a; font-size: 14px; font-weight: 800; display: block; margin-bottom: 4px; line-height: 1.3;">${itemName}</strong>
-            <div style="font-size: 12px; color: #334155; line-height: 1.4; margin-bottom: 6px; background: #f8fafc; padding: 5px 8px; border-radius: 6px; border: 1px solid #e2e8f0; display: flex; align-items: flex-start; gap: 4px;">
-              <span style="flex-shrink: 0;">🏠</span>
-              <span>${itemAddr || 'Đã định vị trên bản đồ'}</span>
-            </div>
-            <div style="display: flex; justify-content: space-between; align-items: center; font-size: 11px; border-top: 1px dashed #cbd5e1; padding-top: 5px;">
-              <span style="color: #64748b;">🎬 Bấm để xem review</span>
-              <a href="https://www.google.com/maps/search/?api=1&query=${gmapSearch}" target="_blank" rel="noopener noreferrer" style="color: #0284c7; text-decoration: none; font-weight: 700;">Google Maps ↗</a>
-            </div>
-          </div>
-        `, { maxWidth: 300 })
-
-        if (onSelectPlaylistItem) {
-          marker.on('click', () => onSelectPlaylistItem(index))
-        }
-        markersGroup.addLayer(marker)
+        nonActiveItems.push({ item, index })
       }
     })
 
-    // 2. Thêm Active Target Marker (Ánh xanh cyan rực rỡ đặc trưng theo yêu cầu)
-    if (targetLocation) {
+    const buildPlacePopupHtml = (
+      item: VideoPlaylistItem,
+      opts: {
+        isActivePin: boolean
+        inPlaceReview: boolean
+        reviewIdx: number
+        reviewTotal: number
+        showSaveBtn: boolean
+        saved: boolean
+      },
+    ) => {
+      let itemName = item.locationName || item.title || 'Quán ăn ngon'
+      let itemAddr = cleanDisplayAddress(item.address || item.desc)
+      if (itemName.includes(' — ')) {
+        const parts = itemName.split(' — ')
+        itemName = parts[0].trim()
+        if (!itemAddr) itemAddr = cleanDisplayAddress(parts[1])
+      }
+
+      const fallbackImg = getFallbackFoodPhoto(item.placeId || item.id || itemName)
+      const imgSrc = item.thumbnailUrl || fallbackImg
+      const gmapUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+        `${itemName} ${itemAddr}`,
+      )}`
+      const videoCount = Math.max(1, item.videoCount || (opts.inPlaceReview ? opts.reviewTotal : 1))
+      const distanceLabel =
+        typeof item.distanceKm === 'number' && Number.isFinite(item.distanceKm)
+          ? `${item.distanceKm.toFixed(1).replace('.', ',')} km`
+          : ''
+
+      let reviewRowHtml = ''
+      if (opts.inPlaceReview && opts.reviewTotal >= 2) {
+        reviewRowHtml = `
+          <div class="fsp-popup-meta-row">
+            <span class="fsp-popup-review-active">🎬 Đang xem video ${opts.reviewIdx + 1}/${opts.reviewTotal}</span>
+            ${distanceLabel ? `<span class="fsp-popup-dist">· ${escapeHtml(distanceLabel)}</span>` : ''}
+          </div>
+        `
+      } else if (videoCount >= 2 && item.placeId) {
+        reviewRowHtml = `
+          <div class="fsp-popup-meta-row">
+            <button type="button" class="fsp-popup-reviews-btn">
+              <span>🎬 ${videoCount} video review</span>
+              <span class="fsp-chevron">›</span>
+            </button>
+            ${distanceLabel ? `<span class="fsp-popup-dist">· ${escapeHtml(distanceLabel)}</span>` : ''}
+          </div>
+        `
+      } else if (distanceLabel) {
+        reviewRowHtml = `
+          <div class="fsp-popup-meta-row">
+            <span class="fsp-popup-dist">📍 Cách bạn ${escapeHtml(distanceLabel)}</span>
+          </div>
+        `
+      }
+
+      const saveBtnHtml = opts.showSaveBtn
+        ? `
+          <button
+            type="button"
+            class="fsp-popup-save-btn ${opts.saved ? 'is-saved' : ''}"
+            title="${opts.saved ? 'Đã lưu địa điểm này (Bấm để bỏ lưu)' : 'Lưu địa điểm này'}"
+            aria-label="${opts.saved ? 'Bỏ lưu địa điểm' : 'Lưu địa điểm'}"
+          >
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="${opts.saved ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path>
+            </svg>
+          </button>
+        `
+        : ''
+
+      return `
+        <div class="fsp-map-popup-card">
+          <div class="fsp-popup-top">
+            <img
+              src="${escapeHtml(imgSrc)}"
+              alt="${escapeHtml(itemName)}"
+              class="fsp-popup-thumb"
+              referrerpolicy="no-referrer"
+              onerror="this.onerror=null;this.src='${escapeHtml(fallbackImg)}';"
+            />
+            <div class="fsp-popup-info">
+              <strong class="fsp-popup-title">${escapeHtml(itemName)}</strong>
+              <div class="fsp-popup-address">
+                <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;margin-top:2px;">
+                  <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path>
+                  <circle cx="12" cy="10" r="3"></circle>
+                </svg>
+                <span>${escapeHtml(itemAddr || 'Đã định vị trên bản đồ')}</span>
+              </div>
+              ${reviewRowHtml}
+            </div>
+          </div>
+          <div class="fsp-popup-actions">
+            <a href="${gmapUrl}" target="_blank" rel="noopener noreferrer" class="fsp-popup-gmaps-btn">
+              <svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor" style="flex-shrink:0;">
+                <path d="M21 3L3 10.53v.98l6.84 2.65L12.48 21h.98L21 3z"></path>
+              </svg>
+              <span>Mở Google Maps ↗</span>
+            </a>
+            ${saveBtnHtml}
+          </div>
+        </div>
+      `
+    }
+
+    const bindInteractivePopupEvents = (marker: L.Marker, item: VideoPlaylistItem) => {
+      marker.on('popupopen', (e) => {
+        const el = e.popup.getElement()
+        if (!el) return
+        const reviewsBtn = el.querySelector('.fsp-popup-reviews-btn')
+        if (reviewsBtn) {
+          reviewsBtn.addEventListener('click', (ev) => {
+            ev.preventDefault()
+            ev.stopPropagation()
+            wasActivePopupOpenRef.current = true
+            onOpenPlaceReviewsRef.current?.(item)
+          })
+        }
+        const saveBtn = el.querySelector('.fsp-popup-save-btn')
+        if (saveBtn) {
+          saveBtn.addEventListener('click', (ev) => {
+            ev.preventDefault()
+            ev.stopPropagation()
+            onToggleSaveCurrentRef.current?.()
+          })
+        }
+      })
+    }
+
+    const renderSinglePin = (item: VideoPlaylistItem, index: number) => {
+      const wrapperClass = isInitialEntrance ? 'foodspot-marker-bounce' : 'foodspot-marker-static'
+      const delayStyle = isInitialEntrance
+        ? `style="animation-delay: ${(0.04 + index * 0.04).toFixed(2)}s;"`
+        : ''
+
+      const spotIcon = L.divIcon({
+        className: 'foodspot-marker-container',
+        html: `
+          <div class="${wrapperClass}" ${delayStyle}>
+            <div class="foodspot-marker-pin" style="background: #2f4b36;">
+              <span style="position: absolute; font-size: 11px; transform: rotate(45deg);">${item.icon || '📍'}</span>
+            </div>
+          </div>
+        `,
+        iconSize: [30, 30],
+        iconAnchor: [15, 30],
+        popupAnchor: [0, -30],
+      })
+
+      const marker = L.marker([item.lat, item.lng], { icon: spotIcon })
+
+      marker.bindPopup(
+        buildPlacePopupHtml(item, {
+          isActivePin: false,
+          inPlaceReview: false,
+          reviewIdx: 0,
+          reviewTotal: item.videoCount || 1,
+          showSaveBtn: false,
+          saved: Boolean(item.isSaved),
+        }),
+        { maxWidth: 310, className: 'foodspot-rich-popup' },
+      )
+      bindInteractivePopupEvents(marker, item)
+
+      if (onSelectPlaylistItem) {
+        marker.on('click', () => {
+          shouldOpenPopupForKeyRef.current = item.placeId || item.id
+          onSelectPlaylistItem(index)
+        })
+      }
+      markersGroup.addLayer(marker)
+    }
+
+    if (shouldCluster && nonActiveItems.length > 1) {
+      const cellDeg = mapZoom <= 11 ? 0.04 : mapZoom <= 12.5 ? 0.02 : 0.01
+      const buckets = new Map<string, Array<{ item: VideoPlaylistItem; index: number }>>()
+      for (const entry of nonActiveItems) {
+        const key = `${Math.floor(entry.item.lat / cellDeg)}:${Math.floor(entry.item.lng / cellDeg)}`
+        const list = buckets.get(key)
+        if (list) list.push(entry)
+        else buckets.set(key, [entry])
+      }
+
+      buckets.forEach((entries) => {
+        if (entries.length === 1) {
+          renderSinglePin(entries[0].item, entries[0].index)
+          return
+        }
+        const avgLat = entries.reduce((sum, e) => sum + e.item.lat, 0) / entries.length
+        const avgLng = entries.reduce((sum, e) => sum + e.item.lng, 0) / entries.length
+        const clusterIcon = L.divIcon({
+          className: 'foodspot-cluster-container',
+          html: `
+            <div style="width: 38px; height: 38px; border-radius: 999px; background: linear-gradient(135deg, #1b4332, #2d6a4f); color: #fff; font-weight: 800; font-size: 13px; display: flex; align-items: center; justify-content: center; border: 3px solid #ffffff; box-shadow: 0 6px 16px rgba(27, 67, 50, 0.35); cursor: pointer;">
+              ${entries.length}
+            </div>
+          `,
+          iconSize: [38, 38],
+          iconAnchor: [19, 19],
+        })
+        const clusterMarker = L.marker([avgLat, avgLng], { icon: clusterIcon })
+        clusterMarker.on('click', () => {
+          map.setView([avgLat, avgLng], Math.min(16, mapZoom + 2), { animate: true })
+        })
+        markersGroup.addLayer(clusterMarker)
+      })
+    } else {
+      nonActiveItems.forEach(({ item, index }) => renderSinglePin(item, index))
+    }
+
+    // 2. Thêm Active Target Marker — LUÔN dùng chung tọa độ của selectedItem (Single Source of Truth với đường chỉ đường!)
+    const activeLat = selectedItem ? selectedItem.lat : targetLocation?.lat
+    const activeLng = selectedItem ? selectedItem.lng : targetLocation?.lng
+    if (typeof activeLat === 'number' && typeof activeLng === 'number' && playlist.length > 0) {
       const activeWrapperClass = isInitialEntrance ? 'foodspot-marker-bounce' : 'foodspot-marker-active-pulse'
       const activeDelayStyle = isInitialEntrance ? 'style="animation-delay: 0.16s;"' : ''
 
@@ -316,61 +494,71 @@ export default function LiquidMap({
         popupAnchor: [0, -36],
       })
 
-      const targetMarker = L.marker([targetLocation.lat, targetLocation.lng], {
+      const targetMarker = L.marker([activeLat, activeLng], {
         icon: activeIcon,
         zIndexOffset: 1000,
       })
 
       if (locationName || selectedItem) {
-        let displayName = selectedItem?.locationName || locationName || 'Địa điểm đang chọn'
-        let displayAddress = selectedItem?.address || selectedItem?.desc || ''
-
-        // Tự động phân tách nếu chuỗi có định dạng "Tên quán — Địa chỉ"
-        if (displayName.includes(' — ')) {
-          const parts = displayName.split(' — ')
-          displayName = parts[0].trim()
-          if (!displayAddress) {
-            displayAddress = parts[1].trim()
-          }
+        const activeItem: VideoPlaylistItem = selectedItem || {
+          id: 'active-target',
+          url: '',
+          title: locationName || 'Địa điểm đang chọn',
+          author: '@foodspot',
+          locationName: locationName || 'Địa điểm đang chọn',
+          lat: activeLat,
+          lng: activeLng,
+          category: 'Quán ăn',
+          icon: '🍜',
+          desc: 'Đã định vị trên bản đồ',
+          videoCount: 1,
         }
 
-        const displayCategory = selectedItem?.category || 'Món ngon'
-        const gmapSearchQuery = encodeURIComponent(`${displayName} ${displayAddress}`)
-        const gmapUrl = `https://www.google.com/maps/search/?api=1&query=${gmapSearchQuery}`
-
-        targetMarker.bindPopup(`
-          <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; min-width: 220px; max-width: 300px; padding: 4px;">
-            <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; gap: 6px;">
-              <span style="display: inline-block; font-size: 10px; font-weight: 800; color: #0891b2; background: rgba(8, 145, 178, 0.12); padding: 3px 8px; border-radius: 999px; text-transform: uppercase; letter-spacing: 0.5px;">
-                📍 ĐIỂM ĐANG CHỌN
-              </span>
-              <span style="font-size: 11px; color: #059669; font-weight: 700;">
-                ${displayCategory}
-              </span>
-            </div>
-
-            <h4 style="margin: 0 0 6px 0; color: #0f172a; font-size: 15px; font-weight: 800; line-height: 1.35;">
-              ${displayName}
-            </h4>
-
-            <div style="font-size: 12px; color: #334155; line-height: 1.45; margin-bottom: 8px; background: #f8fafc; padding: 6px 8px; border-radius: 6px; border-left: 3px solid #0284c7; border: 1px solid #e2e8f0; border-left-width: 3px; display: flex; align-items: flex-start; gap: 4px;">
-              <span style="flex-shrink: 0;">🏠</span>
-              <span style="font-weight: 500;">${displayAddress || 'Đã định vị tọa độ trên bản đồ'}</span>
-            </div>
-
-            <div style="display: flex; align-items: center; justify-content: space-between; font-size: 11px; color: #64748b; padding-top: 6px; border-top: 1px dashed #cbd5e1;">
-              <span>🎬 Xem video bên phải</span>
-              <a href="${gmapUrl}" target="_blank" rel="noopener noreferrer" style="color: #0284c7; text-decoration: none; font-weight: 700; display: inline-flex; align-items: center; gap: 2px;">
-                Google Maps ↗
-              </a>
-            </div>
-          </div>
-        `, { maxWidth: 320 })
+        targetMarker.bindPopup(
+          buildPlacePopupHtml(activeItem, {
+            isActivePin: true,
+            inPlaceReview: isPlaceReviewMode,
+            reviewIdx: placeReviewIndex,
+            reviewTotal: placeReviewTotal || activeItem.videoCount || 1,
+            showSaveBtn: isAuthenticated,
+            saved: isCurrentSaved,
+          }),
+          { maxWidth: 310, className: 'foodspot-rich-popup' },
+        )
+        bindInteractivePopupEvents(targetMarker, activeItem)
+        targetMarker.on('popupopen', () => {
+          wasActivePopupOpenRef.current = true
+        })
+        targetMarker.on('popupclose', () => {
+          wasActivePopupOpenRef.current = false
+        })
       }
 
       markersGroup.addLayer(targetMarker)
+
+      const activeKey = selectedItem?.placeId || selectedItem?.id || null
+      if (
+        (activeKey && shouldOpenPopupForKeyRef.current === activeKey) ||
+        (wasActivePopupOpenRef.current && isPlaceReviewMode)
+      ) {
+        shouldOpenPopupForKeyRef.current = null
+        targetMarker.openPopup()
+      }
     }
-  }, [playlist, targetLocation, locationName, selectedItem, onSelectPlaylistItem, markersVisible])
+  }, [
+    playlist,
+    targetLocation,
+    locationName,
+    selectedItem,
+    onSelectPlaylistItem,
+    markersVisible,
+    mapZoom,
+    isPlaceReviewMode,
+    placeReviewIndex,
+    placeReviewTotal,
+    isAuthenticated,
+    isCurrentSaved,
+  ])
 
   // Vẽ vòng tròn bán kính quét radar khi ở chế độ khám phá quanh vị trí
   useEffect(() => {
@@ -392,34 +580,78 @@ export default function LiquidMap({
       })
       radiusGroup.addLayer(circle)
 
-      // Marker tâm bán kính (Vị trí đang đứng)
-      const centerPin = L.divIcon({
-        className: 'center-hub-pin-container',
-        html: `
-          <div class="center-hub-beacon"></div>
-          <div class="center-hub-pin">📍</div>
-        `,
-        iconSize: [28, 28],
-        iconAnchor: [14, 14],
-      })
-      const centerMarker = L.marker([radiusCircle.lat, radiusCircle.lng], {
-        icon: centerPin,
-        zIndexOffset: 500,
-      }).bindPopup(`
-        <div style="font-family: system-ui; padding: 4px;">
-          <strong style="color: #1b4332;">📍 Vị trí tâm bán kính</strong>
-          <p style="margin: 2px 0 0; font-size: 11px; color: #555;">Bán kính quét: ${radiusCircle.radiusKm} km</p>
-        </div>
-      `)
-      radiusGroup.addLayer(centerMarker)
-    }
-  }, [radiusCircle])
+      // Chỉ vẽ ghim tâm bán kính khi KHÔNG bật chỉ đường (tránh chồng 2 ghim lên nhau ở điểm xuất phát)
+      if (!routeOrigin) {
+        const centerPin = L.divIcon({
+          className: 'center-hub-pin-container',
+          html: `
+            <div class="center-hub-beacon"></div>
+            <div class="center-hub-pin" style="cursor: grab;">📍</div>
+          `,
+          iconSize: [28, 28],
+          iconAnchor: [14, 14],
+        })
+        const centerMarker = L.marker([radiusCircle.lat, radiusCircle.lng], {
+          icon: centerPin,
+          draggable: Boolean(onMoveScanCenter),
+          zIndexOffset: 500,
+        }).bindPopup(`
+          <div style="font-family: system-ui; padding: 4px;">
+            <strong style="color: #1b4332;">📍 Tâm bán kính quét</strong>
+            <p style="margin: 2px 0 0; font-size: 11px; color: #555;">Bán kính: ${radiusCircle.radiusKm} km • Kéo ghim hoặc chạm bản đồ để đổi tâm</p>
+          </div>
+        `)
+        if (onMoveScanCenter) {
+          centerMarker.on('dragend', (e) => {
+            const pos = (e.target as L.Marker).getLatLng()
+            onMoveScanCenter(pos.lat, pos.lng)
+          })
+        }
+        radiusGroup.addLayer(centerMarker)
+      }
 
-  // Fly to targetLocation với tốc độ nhanh chóng, dứt khoát khi lướt video (chỉ khi không bật chỉ đường)
+      // Tự động zoom sát vừa vòng tròn bán kính nét đứt và chừa khoảng trống bên phải né khung điện thoại
+      if (!routeData && !routeOrigin) {
+        map.fitBounds(circle.getBounds(), {
+          paddingTopLeft: [24, 24],
+          paddingBottomRight: [window.innerWidth > 900 ? 410 : 24, 30],
+          maxZoom: 15.5,
+          animate: true,
+          duration: 0.6,
+        })
+      }
+    }
+  }, [radiusCircle, onMoveScanCenter, routeData, routeOrigin])
+
+  // Cho phép click bất kỳ điểm nào trên bản đồ để đổi tâm quét khi đang ở chế độ Quanh đây (và không bật chỉ đường)
+  useEffect(() => {
+    const map = mapInstanceRef.current
+    if (!map || !radiusCircle || routeOrigin || !onMoveScanCenter) return
+
+    const handlePickScanCenter = (e: L.LeafletMouseEvent) => {
+      onMoveScanCenter(e.latlng.lat, e.latlng.lng)
+    }
+
+    map.on('click', handlePickScanCenter)
+    return () => {
+      map.off('click', handlePickScanCenter)
+    }
+  }, [radiusCircle, routeOrigin, onMoveScanCenter])
+
+  // Điều hướng bản đồ thông minh khi lướt video:
+  // - Cùng thành phố (<= 15km): trượt ngang panTo mượt, giữ nguyên zoom (không tải lại tile, không trắng màn hình)
+  // - Khác thành phố (> 15km, vd Đà Nẵng -> TP.HCM): nhảy dứt khoát setView, không bay qua 900km khoảng trắng
   const isFirstRenderRef = useRef(true)
   useEffect(() => {
     const map = mapInstanceRef.current
     if (!map || !targetLocation || routeData) return
+
+    if (transitionTimestamp && transitionTimestamp !== lastHandledTransitionRef.current) {
+      lastHandledTransitionRef.current = transitionTimestamp
+      map.setView([targetLocation.lat, targetLocation.lng], 14.5, { animate: false })
+      isFirstRenderRef.current = false
+      return
+    }
 
     if (isFirstRenderRef.current) {
       isFirstRenderRef.current = false
@@ -427,14 +659,20 @@ export default function LiquidMap({
     }
 
     try {
-      map.flyTo([targetLocation.lat, targetLocation.lng], 14.5, {
-        duration: 0.75, // Lướt nhanh dứt khoát trong 750ms
-        easeLinearity: 0.3,
-      })
+      const distMeters = map.distance(map.getCenter(), [targetLocation.lat, targetLocation.lng])
+      if (distMeters <= 15000) {
+        map.panTo([targetLocation.lat, targetLocation.lng], {
+          animate: true,
+          duration: 0.45,
+          easeLinearity: 0.35,
+        })
+      } else {
+        map.setView([targetLocation.lat, targetLocation.lng], 14.5, { animate: false })
+      }
     } catch (e) {
-      console.warn('Map fly error:', e)
+      console.warn('Map navigate error:', e)
     }
-  }, [targetLocation, routeData])
+  }, [transitionTimestamp, targetLocation, routeData])
 
   // Lắng nghe sự kiện click trên bản đồ khi đang bật chỉ đường để cho phép người dùng chấm điểm xuất phát tùy thích
   useEffect(() => {
@@ -465,17 +703,16 @@ export default function LiquidMap({
 
     if (!routeData || !routeOrigin) return
 
-    // 1. Thêm Chấm định vị Vị trí xuất phát (glowing pulse beacon kèm label rõ ràng & kéo thả được)
+    // 1. Chấm định vị điểm xuất phát tối giản (không nhãn to che tuyến đường, kéo thả được)
     const originPin = L.divIcon({
       className: 'route-origin-marker-container',
       html: `
-        <div class="route-origin-badge">🚩 Vị trí của bạn (Kéo hoặc click map để đổi)</div>
         <div class="route-origin-beacon"></div>
-        <div class="route-origin-pin">🧭</div>
+        <div class="route-origin-clean-dot" title="Điểm xuất phát (kéo để đổi)"></div>
       `,
-      iconSize: [36, 36],
-      iconAnchor: [18, 18],
-      popupAnchor: [0, -18],
+      iconSize: [24, 24],
+      iconAnchor: [12, 12],
+      popupAnchor: [0, -14],
     })
 
     const originMarker = L.marker([routeOrigin.lat, routeOrigin.lng], {
@@ -483,10 +720,10 @@ export default function LiquidMap({
       draggable: true,
       zIndexOffset: 950,
     }).bindPopup(`
-      <div style="font-family: system-ui; padding: 6px;">
-        <span style="font-size: 10px; font-weight:700; color:#0891b2; text-transform:uppercase;">ĐIỂM XUẤT PHÁT</span>
-        <strong style="display:block; color: #155e75; font-size: 13px; margin: 2px 0;">${routeOrigin.name || 'Vị trí của bạn'}</strong>
-        <p style="margin: 4px 0 0; font-size: 11px; color: #666;">💡 Bạn có thể kéo icon la bàn này hoặc click bất kỳ đâu trên bản đồ để dời điểm đi.</p>
+      <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; padding: 4px 2px;">
+        <span style="font-size: 10px; font-weight:700; color:#2f4b36; text-transform:uppercase; letter-spacing:0.4px;">Điểm xuất phát</span>
+        <strong style="display:block; color: #1b3626; font-size: 13px; margin: 2px 0;">${escapeHtml(routeOrigin.name || 'Vị trí của tôi')}</strong>
+        <p style="margin: 3px 0 0; font-size: 11px; color: #64748b;">Kéo chấm xanh hoặc chạm bản đồ để đổi điểm đi.</p>
       </div>
     `)
 
@@ -495,18 +732,18 @@ export default function LiquidMap({
       onSelectOrigin?.({
         lat: newLatLng.lat,
         lng: newLatLng.lng,
-        name: 'Vị trí bạn đã kéo thả trên bản đồ',
+        name: 'Điểm đã chọn trên bản đồ',
       })
     })
 
     routeGroup.addLayer(originMarker)
 
-    // 2. Thêm đường vẽ lộ trình: Outer Casing (ánh sáng mờ trắng/cyan) + Core Line (cyan rực rỡ)
+    // 2. Đường vẽ lộ trình: Outer Casing + Core Line
     if (routeData.coordinates && routeData.coordinates.length > 1) {
       const casing = L.polyline(routeData.coordinates, {
         color: '#ffffff',
         weight: 8,
-        opacity: 0.65,
+        opacity: 0.85,
         lineCap: 'round',
         lineJoin: 'round',
       })
@@ -523,27 +760,28 @@ export default function LiquidMap({
       })
       routeGroup.addLayer(core)
 
-      // Căn chỉnh khung nhìn thông minh: Chừa khoảng trống bên phải cho khung điện thoại TikTok
+      // Căn giữa tuyến đường vào khoảng trống giữa panel trái (310px) và khung TikTok phải (410px)
       const bounds = L.latLngBounds(routeData.coordinates)
       map.fitBounds(bounds, {
-        paddingTopLeft: [75, 75],
-        paddingBottomRight: [window.innerWidth > 900 ? 400 : 40, 75],
+        paddingTopLeft: [window.innerWidth > 1024 ? 360 : 50, 65],
+        paddingBottomRight: [window.innerWidth > 1024 ? 420 : 40, 75],
         maxZoom: 16,
         animate: true,
-        duration: 0.8,
+        duration: 0.7,
       })
     }
   }, [routeData, routeOrigin, onSelectOrigin])
 
-  const isUsingCssDarkFilter = tileStyle === 'dark' && !cartoApiKey
+  const isUsingCssDarkFilter = tileStyle === 'dark'
 
+  // Quan trọng: KHÔNG gắn className động trực tiếp lên div ref của Leaflet (React sẽ ghi đè mất class .leaflet-container!)
   return (
-    <>
-      <div
-        ref={containerRef}
-        className={`map-background-container ${isUsingCssDarkFilter ? 'map-dark-tiles' : ''}`}
-      />
-      <div className={`map-dark-overlay ${tileStyle === 'dark' ? 'subtle' : ''}`} />
-    </>
+    <div
+      className={`map-theme-wrapper ${isUsingCssDarkFilter ? 'map-dark-tiles' : ''} ${
+        isPickingOrigin ? 'is-picking-origin' : ''
+      }`}
+    >
+      <div ref={containerRef} className="map-background-container" />
+    </div>
   )
 }

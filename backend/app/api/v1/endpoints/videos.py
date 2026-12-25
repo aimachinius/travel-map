@@ -7,10 +7,12 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_current_user
 from app.db.session import get_db
 from app.models.analysis_run import AnalysisRun
+from app.models.place import Place
 from app.models.user import User
 from app.models.video import Video
 from app.schemas.video import (
     AnalysisStatusResponse,
+    RestaurantSummary,
     VideoResponse,
     VideoSubmitRequest,
     VideoSubmitResponse,
@@ -21,6 +23,25 @@ router = APIRouter(
     prefix="/videos",
     tags=["Videos"],
 )
+
+
+def _place_to_summary(place: Place | None) -> RestaurantSummary | None:
+    if place is None:
+        return None
+    return RestaurantSummary(
+        id=place.id,
+        name=place.name,
+        address=place.normalized_address or place.address,
+        latitude=place.latitude,
+        longitude=place.longitude,
+        category=place.category,
+    )
+
+
+def _analysis_to_response(analysis: AnalysisRun, place: Place | None) -> AnalysisStatusResponse:
+    resp = AnalysisStatusResponse.model_validate(analysis)
+    resp.restaurant = _place_to_summary(place)
+    return resp
 
 
 @router.post(
@@ -42,12 +63,15 @@ async def submit_video_endpoint(
             force_reanalyze=data.force_reanalyze,
         )
 
+        place = db.get(Place, analysis_run.result_place_id) if analysis_run.result_place_id else None
+
         return VideoSubmitResponse(
             analysis_run_id=analysis_run.id,
             video_id=video.id,
             submitted_url=analysis_run.submitted_url,
             status=analysis_run.status,
             cached=is_cached,
+            restaurant=_place_to_summary(place),
             created_at=analysis_run.created_at,
         )
 
@@ -93,15 +117,16 @@ def get_analysis_history(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    analyses = db.scalars(
-        select(AnalysisRun)
+    rows = db.execute(
+        select(AnalysisRun, Place)
+        .outerjoin(Place, Place.id == AnalysisRun.result_place_id)
         .where(AnalysisRun.user_id == current_user.id)
         .order_by(AnalysisRun.created_at.desc())
         .offset(offset)
         .limit(limit)
     ).all()
 
-    return list(analyses)
+    return [_analysis_to_response(analysis, place) for analysis, place in rows]
 
 
 @router.get(
@@ -122,7 +147,8 @@ def get_analysis_status(
             detail="Không tìm thấy yêu cầu phân tích",
         )
 
-    return analysis_run
+    place = db.get(Place, analysis_run.result_place_id) if analysis_run.result_place_id else None
+    return _analysis_to_response(analysis_run, place)
 
 
 @router.get(

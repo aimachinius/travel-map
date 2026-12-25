@@ -18,6 +18,24 @@ const CATEGORY_ITEMS = [
   { value: 'Healthy & Eatclean', label: 'Healthy & Eatclean', icon: '🥗' },
 ]
 
+const FALLBACK_FOOD_PHOTOS = [
+  'photo-1504674900247-0877df9cc836',
+  'photo-1555939594-58d7cb561ad1',
+  'photo-1546069901-ba9599a7e63c',
+  'photo-1565299624946-b28f40a0ae38',
+  'photo-1567620905732-2d1ec7ab7445',
+  'photo-1540189549336-e6e99c3679fe',
+]
+
+function resolveSpotImage(image: string, width: number): string {
+  if (/^https?:\/\//i.test(image)) {
+    return image
+  }
+  return `https://images.unsplash.com/${image}?auto=format&fit=crop&w=${width}&q=80`
+}
+
+const hotThumbnailCache = new Map<string, string>()
+
 function MapFocus({ lat, lng }: { lat: number; lng: number }) {
   const map = useMap()
 
@@ -44,12 +62,12 @@ export default function FoodSpotLanding() {
     document.title = 'Food Spot — Món Hot Trong Tuần & Bản Đồ Review'
   }, [])
 
-  // Tải danh sách địa điểm thật từ Backend API
+  // Tải danh sách Địa điểm Hot thật từ Backend API (/api/v1/places/hot)
   useEffect(() => {
     let isCancelled = false
-    async function fetchRealPlaces() {
+    async function fetchHotPlaces() {
       try {
-        const data = await placesApi.getPlaces({ limit: 20 })
+        const data = await placesApi.getHotPlaces(15)
         if (!isCancelled && data && data.length > 0) {
           const validData = data.filter(
             (p): p is typeof p & { latitude: number; longitude: number } =>
@@ -59,8 +77,18 @@ export default function FoodSpotLanding() {
             const mapped: HotFoodSpot[] = validData.map((p, idx) => {
               const effectiveVideoId =
                 p.platform_video_id || extractTikTokVideoId(p.video_url || '') || p.id
-              const effectiveUrl =
-                p.video_url || `https://www.tiktok.com/@foodspot/video/${effectiveVideoId}`
+              const effectiveUrl = p.video_url || ''
+              const cleanAuthor = p.author_name
+                ? `@${p.author_name.replace(/^@/, '')}`
+                : '@tiktok_review'
+              const statsLabel = `🎬 ${p.video_count} video · ❤️ ${p.save_count} lưu`
+              const fallbackPhoto = FALLBACK_FOOD_PHOTOS[idx % FALLBACK_FOOD_PHOTOS.length]
+              const cachedThumb = effectiveUrl ? hotThumbnailCache.get(effectiveUrl) : undefined
+              const initialImg = p.thumbnail_url || cachedThumb || fallbackPhoto
+              const isCafe =
+                (p.category || '').toLowerCase().includes('cà phê') ||
+                (p.category || '').toLowerCase().includes('cafe')
+
               return {
                 id: p.id,
                 videoId: effectiveVideoId,
@@ -68,15 +96,18 @@ export default function FoodSpotLanding() {
                 dishName: p.name,
                 lat: p.latitude,
                 lng: p.longitude,
-                type: p.category || 'Ăn Vặt & Đường Phố',
-                price: '35.000đ - 85.000đ',
-                address: p.normalized_address || p.address || 'Hà Nội / TP.HCM',
-                description: p.description || p.address || 'Địa điểm ẩm thực tuyển chọn',
-                author: '@foodspot_review',
-                image: 'photo-1504674900247-0877df9cc836',
-                icon: '🍽️',
+                type: p.category || 'Quán ăn',
+                price: statsLabel,
+                address: p.address || 'Đã định vị trên bản đồ',
+                description:
+                  p.video_caption ||
+                  p.description ||
+                  'Địa điểm ẩm thực nổi bật được cộng đồng Food Spot chia sẻ.',
+                author: cleanAuthor,
+                image: initialImg,
+                icon: isCafe ? '☕' : '🍜',
                 tiktokUrl: effectiveUrl,
-                badge: idx === 0 ? 'Top 1 Trending' : undefined,
+                badge: idx < 3 ? `Top ${idx + 1} Hot` : undefined,
               }
             })
             setSpots(mapped)
@@ -87,7 +118,7 @@ export default function FoodSpotLanding() {
         console.warn('Backend chưa sẵn sàng, dùng danh sách mặc định:', err)
       }
     }
-    fetchRealPlaces()
+    fetchHotPlaces()
     return () => {
       isCancelled = true
     }
@@ -318,8 +349,13 @@ export default function FoodSpotLanding() {
                       >
                         <div className="fs-spot-thumb-wrap">
                           <img
-                            src={`https://images.unsplash.com/${spot.image}?auto=format&fit=crop&w=160&q=80`}
+                            src={resolveSpotImage(spot.image, 160)}
                             alt={spot.dishName}
+                            referrerPolicy="no-referrer"
+                            onError={(e) => {
+                              e.currentTarget.onerror = null
+                              e.currentTarget.src = `https://images.unsplash.com/${FALLBACK_FOOD_PHOTOS[0]}?auto=format&fit=crop&w=160&q=80`
+                            }}
                           />
                           <span className="fs-spot-icon-overlay">{spot.icon}</span>
                         </div>
@@ -411,9 +447,14 @@ export default function FoodSpotLanding() {
                 <div className="fs-detail-card">
                   <div className="fs-detail-image-wrap">
                     <img
-                      src={`https://images.unsplash.com/${selectedSpot.image}?auto=format&fit=crop&w=700&q=85`}
+                      src={resolveSpotImage(selectedSpot.image, 700)}
                       alt={selectedSpot.dishName}
                       className="fs-detail-cover"
+                      referrerPolicy="no-referrer"
+                      onError={(e) => {
+                        e.currentTarget.onerror = null
+                        e.currentTarget.src = `https://images.unsplash.com/${FALLBACK_FOOD_PHOTOS[0]}?auto=format&fit=crop&w=700&q=80`
+                      }}
                     />
                     <div className="fs-detail-image-overlay" />
                     {selectedSpot.badge && (

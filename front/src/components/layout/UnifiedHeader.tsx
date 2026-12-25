@@ -11,21 +11,32 @@ import './UnifiedHeader.css'
 export default function UnifiedHeader() {
   const [user, setUser] = useState<CurrentUserResponse | null>(() => getStoredUser())
   const [mobileMenu, setMobileMenu] = useState(false)
-<<<<<<< Updated upstream
   const [prevPath, setPrevPath] = useState(() => (typeof window !== 'undefined' ? window.location.pathname : '/'))
-=======
   const [activeSection, setActiveSection] = useState<'home' | 'discover' | 'features' | 'contact'>('home')
->>>>>>> Stashed changes
   const location = useLocation()
   const navigate = useNavigate()
 
-  // Đồng bộ trạng thái đăng nhập khi có sự thay đổi từ Login, Logout hoặc Tab khác
+  // Đồng bộ trạng thái đăng nhập và tự động đăng xuất nếu JWT token đã hết hạn
   useEffect(() => {
     const handleAuthChange = () => {
       setUser(getStoredUser())
     }
     window.addEventListener(AUTH_CHANGE_EVENT, handleAuthChange)
     window.addEventListener('storage', handleAuthChange)
+
+    if (authApi.isAuthenticated()) {
+      authApi
+        .getMe()
+        .then((me) => setUser(me))
+        .catch(() => {
+          authApi.logout()
+          setUser(null)
+        })
+    } else if (getStoredUser()) {
+      authApi.logout()
+      setUser(null)
+    }
+
     return () => {
       window.removeEventListener(AUTH_CHANGE_EVENT, handleAuthChange)
       window.removeEventListener('storage', handleAuthChange)

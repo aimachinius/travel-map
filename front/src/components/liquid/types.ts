@@ -12,8 +12,24 @@ export interface VideoPlaylistItem {
   icon: string
   desc: string
   mp4Url?: string
+  thumbnailUrl?: string
   distanceKm?: number
   placeId?: string
+  videoId?: string
+  videoCount?: number
+  matchedVideoCount?: number
+  isSaved?: boolean
+}
+
+export type MapViewMode = 'explore' | 'place-review'
+
+export interface PlaceReviewState {
+  placeId: string
+  placeName: string
+  placeItem: VideoPlaylistItem
+  videos: VideoPlaylistItem[]
+  currentIndex: number
+  isLoading: boolean
 }
 
 export interface MapCity {
@@ -42,6 +58,7 @@ export interface SavedFoodSpotItem {
   videoId?: string
   placeId?: string
   author?: string
+  thumbnailUrl?: string
 }
 
 export interface ToastState {

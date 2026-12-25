@@ -31,12 +31,24 @@ class VideoResponse(BaseModel):
     created_at: datetime
 
 
+class RestaurantSummary(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    name: str
+    address: str | None = None
+    latitude: float | None = None
+    longitude: float | None = None
+    category: str | None = None
+
+
 class VideoSubmitResponse(BaseModel):
     analysis_run_id: UUID
     video_id: UUID
     submitted_url: str
     status: str
     cached: bool = False
+    restaurant: RestaurantSummary | None = None
     created_at: datetime
 
 
@@ -50,6 +62,7 @@ class AnalysisStatusResponse(BaseModel):
     trigger_source: str = "USER_SUBMIT"
     priority: int = 1
     result_place_id: UUID | None = None
+    restaurant: RestaurantSummary | None = None
     keyframes_data: list | dict | None = None
     ocr_data: list | dict | None = None
     execution_metrics: dict | None = None

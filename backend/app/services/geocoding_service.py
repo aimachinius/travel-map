@@ -194,12 +194,30 @@ class ArcGISGeocoder:
             if response.status_code == 200:
                 data = response.json()
                 address_info = data.get("address", {})
+                match_addr = cls.clean_label(address_info.get("Match_addr", "") or address_info.get("LongLabel", ""))
+                street = (address_info.get("Address", "") or address_info.get("Street", "")).strip()
+                neighborhood = (address_info.get("Neighborhood", "") or "").strip()
+                district = (address_info.get("District", "") or address_info.get("Subregion", "")).strip()
+                city = (address_info.get("City", "") or "").strip()
+                region = (address_info.get("Region", "") or "").strip()
+                poi = (address_info.get("PlaceName", "") or address_info.get("ShortLabel", "")).strip()
+
+                # Ưu tiên tên đường + phường/quận + thành phố (tránh hiển thị tên quán lạ ngẫu nhiên)
+                primary_part = street or poi or neighborhood
+                parts = [p for p in [primary_part, district, city, region] if p]
+                dedup_parts: list[str] = []
+                for p in parts:
+                    if not any(p.lower() in ex.lower() or ex.lower() in p.lower() for ex in dedup_parts):
+                        dedup_parts.append(p)
+                clean_label = ", ".join(dedup_parts) if dedup_parts else match_addr
+
                 return {
-                    "match_addr": address_info.get("Match_addr", ""),
-                    "street": address_info.get("Address", "") or address_info.get("Street", ""),
-                    "district": address_info.get("District", "") or address_info.get("Subregion", ""),
-                    "city": address_info.get("City", ""),
-                    "poi": address_info.get("PlaceName", "") or address_info.get("ShortLabel", ""),
+                    "label": clean_label or match_addr,
+                    "match_addr": match_addr,
+                    "street": street,
+                    "district": district or city,
+                    "city": region or city,
+                    "poi": poi,
                 }
             return {}
         except Exception as e:
@@ -208,3 +226,133 @@ class ArcGISGeocoder:
         finally:
             if should_close:
                 await client.aclose()
+
+    @classmethod
+    def clean_label(cls, raw: str | None) -> str:
+        text = (raw or "").strip()
+        text = re.sub(r",\s*\d{5,6}\s*,\s*(?:VNM|Vietnam|Việt Nam)$", "", text, flags=re.IGNORECASE)
+        text = re.sub(r",\s*(?:VNM|Vietnam|Việt Nam)$", "", text, flags=re.IGNORECASE)
+        return text.strip(" ,")
+
+    @classmethod
+    async def search_address_candidates(
+        cls,
+        query: str,
+        near_lat: float | None = None,
+        near_lon: float | None = None,
+        limit: int = 5,
+    ) -> list[dict[str, Any]]:
+        """
+        Forward Geocoding cho ô nhập địa chỉ xuất phát:
+        Hỗ trợ có dấu & không dấu, ưu tiên gần (near_lat, near_lon), loại bỏ kết quả rác/quốc gia chung.
+        """
+        if not query or len(query.strip()) < 2:
+            return []
+
+        sub_queries = cls.generate_sub_queries(query.strip())
+        primary_query = sub_queries[0] if sub_queries else query.strip()
+
+        # Nếu người dùng chỉ nhập tên đường (không có số nhà, chưa có chữ "Đường/Phố"),
+        # truy vấn song song thêm "Đường <query>" để trả đầy đủ gợi ý đường gần khu vực (GEO-03)
+        search_terms = [primary_query]
+        if (
+            not re.match(r"^\d+", primary_query)
+            and not re.match(r"^(đường|phố|quận|phường|chợ|cầu|sân bay|bến xe)\b", primary_query, flags=re.IGNORECASE)
+        ):
+            search_terms.append(f"Đường {primary_query}")
+
+        async def _query_one(term: str) -> list[dict[str, Any]]:
+            params: dict[str, Any] = {
+                "f": "json",
+                "singleLine": term,
+                "countryCode": "VNM",
+                "langCode": "vi",
+                "maxLocations": max(1, min(limit, 8)),
+                "outFields": "Match_addr,LongLabel,ShortLabel,City,District,Subregion,Addr_type",
+            }
+            if near_lat is not None and near_lon is not None:
+                params["location"] = f"{near_lon},{near_lat}"
+            try:
+                resp = await client.get(settings.ARCGIS_GEOCODE_URL, params=params)
+                if resp.status_code != 200:
+                    return []
+                return resp.json().get("candidates", []) or []
+            except Exception as ex:
+                logger.warning(f"ArcGIS search_address_candidates error for '{term}': {ex}")
+                return []
+
+        import asyncio
+        import math
+
+        raw_candidates: list[dict[str, Any]] = []
+        try:
+            async with httpx.AsyncClient(timeout=6.0) as client:
+                batches = await asyncio.gather(*[_query_one(t) for t in search_terms])
+                for batch in batches:
+                    raw_candidates.extend(batch)
+        except Exception as ex:
+            logger.warning(f"ArcGIS search_address_candidates gather error: {ex}")
+            return []
+
+        results: list[dict[str, Any]] = []
+        seen_keys: set[str] = set()
+
+        for cand in raw_candidates:
+            score = float(cand.get("score") or 0)
+            attrs = cand.get("attributes") or {}
+            addr_type = str(attrs.get("Addr_type") or "")
+
+            # Loại bỏ kết quả quá yếu hoặc chỉ khớp chung tên quốc gia (GEO-04)
+            if score < 65:
+                continue
+            if addr_type.lower() in {"country", "countryname"}:
+                continue
+
+            loc = cand.get("location") or {}
+            lat = loc.get("y")
+            lon = loc.get("x")
+            if lat is None or lon is None:
+                continue
+
+            full_label = cls.clean_label(
+                attrs.get("LongLabel") or attrs.get("Match_addr") or cand.get("address")
+            )
+            short_name = cls.clean_label(
+                attrs.get("ShortLabel") or cand.get("address") or full_label
+            )
+            if not full_label or full_label.lower() in {"vnm", "vietnam", "việt nam"}:
+                continue
+
+            dedup_key = f"{full_label.lower()}|{round(float(lat), 3)}|{round(float(lon), 3)}"
+            if dedup_key in seen_keys:
+                continue
+            seen_keys.add(dedup_key)
+
+            dist_km = 9999.0
+            if near_lat is not None and near_lon is not None:
+                dlat = math.radians(float(lat) - near_lat)
+                dlon = math.radians(float(lon) - near_lon)
+                a = (
+                    math.sin(dlat / 2) ** 2
+                    + math.cos(math.radians(near_lat))
+                    * math.cos(math.radians(float(lat)))
+                    * math.sin(dlon / 2) ** 2
+                )
+                dist_km = 6371.0 * 2 * math.atan2(math.sqrt(a), math.sqrt(max(0.0, 1 - a)))
+
+            results.append({
+                "label": full_label,
+                "short_name": short_name or full_label,
+                "latitude": float(lat),
+                "longitude": float(lon),
+                "score": round(score, 1),
+                "_dist_km": dist_km,
+            })
+
+        # Ưu tiên kết quả gần khu vực hiện tại trước (cùng thành phố < 30km) rồi tới điểm số
+        if near_lat is not None and near_lon is not None:
+            results.sort(key=lambda r: (0 if r["_dist_km"] <= 30 else 1, -r["score"], r["_dist_km"]))
+        else:
+            results.sort(key=lambda r: -r["score"])
+
+        return [{k: v for k, v in r.items() if k != "_dist_km"} for r in results[:limit]]

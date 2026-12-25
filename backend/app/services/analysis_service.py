@@ -17,6 +17,7 @@ from app.models.place import Place
 from app.models.video import Video
 from app.models.video_place_match import VideoPlaceMatch
 from app.services.geocoding_service import ArcGISGeocoder
+from app.services.video_service import extract_author_from_url
 
 logger = logging.getLogger(__name__)
 
@@ -261,8 +262,15 @@ async def process_analysis_run(
                 video.duration_seconds = v_info.get("duration_seconds")
             if v_info.get("file_size_mb") is not None:
                 video.file_size_mb = v_info.get("file_size_mb")
-            if v_info.get("title") and not video.title:
+            if v_info.get("title") and (not video.title or video.title.strip() == "Video review ẩm thực"):
                 video.title = v_info.get("title")
+            if v_info.get("author_name") and not video.author_name:
+                video.author_name = str(v_info.get("author_name")).lstrip("@")
+
+        if video and not video.author_name:
+            inferred_author = extract_author_from_url(video.video_url or analysis.submitted_url or "")
+            if inferred_author:
+                video.author_name = inferred_author
 
         if video and "transcript" in data:
             t_info = data.get("transcript")
@@ -296,8 +304,17 @@ async def process_analysis_run(
             evidence_sources = restaurant_data.get("evidence_sources") or []
             evidence = restaurant_data.get("evidence")
 
-            # Geocode địa chỉ qua ArcGIS
+            # Geocode địa chỉ qua ArcGIS (kèm fallback tên quán + địa chỉ khi thiếu tọa độ)
             lat, lon, norm_addr = await ArcGISGeocoder.geocode_address(rest_addr, client=http_client)
+            if (lat is None or lon is None) and rest_name:
+                combined_query = f"{rest_name}, {rest_addr}".strip(", ")
+                if combined_query and combined_query != rest_addr:
+                    lat, lon, norm_addr = await ArcGISGeocoder.geocode_address(combined_query, client=http_client)
+            if (lat is None or lon is None) and rest_name and rest_addr:
+                lat, lon, norm_addr = await ArcGISGeocoder.geocode_address(rest_name, client=http_client)
+
+            if video and (not video.title or video.title.strip() == "Video review ẩm thực"):
+                video.title = rest_name
 
             print("\n" + "=" * 70)
             print("🎉 [KẾT QUẢ TRÍCH XUẤT THÀNH CÔNG TỪ AI SERVER & ARCGIS]")
@@ -308,11 +325,15 @@ async def process_analysis_run(
             print(f"🎯 Độ tin cậy: {confidence_status}")
             print("=" * 70 + "\n")
 
-            # Tìm kiếm place đã tồn tại (theo normalized_address hoặc name)
+            # Tìm kiếm place đã tồn tại (theo name + address hoặc name khi address trống)
             existing_place = None
             if rest_addr:
                 existing_place = db.scalar(
                     select(Place).where(Place.name == rest_name, Place.address == rest_addr)
+                )
+            else:
+                existing_place = db.scalar(
+                    select(Place).where(Place.name == rest_name)
                 )
 
             if existing_place:

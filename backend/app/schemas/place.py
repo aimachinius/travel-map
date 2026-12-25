@@ -33,6 +33,8 @@ class PlaceMini(BaseModel):
     latitude: float | None = None
     longitude: float | None = None
     category: str | None = None
+    video_count: int = 1
+    matched_video_count: int | None = None
     is_saved: bool = False
 
 
@@ -47,6 +49,7 @@ class VideoMini(BaseModel):
     caption: str | None = None
     duration_seconds: float | None = None
     thumbnail_url: str | None = None
+    mp4_url: str | None = None
     author_name: str | None = None
     created_at: datetime
     is_saved: bool = False
@@ -69,3 +72,39 @@ class PlaceVideoMatchItem(BaseModel):
     confidence_status: str
     evidence_sources: list | dict | None = None
     matched_at: datetime
+
+
+class HotPlaceResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    name: str
+    address: str | None = None
+    latitude: float | None = None
+    longitude: float | None = None
+    category: str | None = None
+    description: str | None = None
+    video_count: int = 0
+    save_count: int = 0
+    hot_score: int = 0
+    platform_video_id: str | None = None
+    video_url: str | None = None
+    author_name: str | None = None
+    video_caption: str | None = None
+    thumbnail_url: str | None = None
+    mp4_url: str | None = None
+
+
+class GeocodeCandidate(BaseModel):
+    label: str
+    short_name: str
+    latitude: float
+    longitude: float
+    score: float | None = None
+
+
+class ReverseGeocodeResponse(BaseModel):
+    label: str
+    street: str | None = None
+    district: str | None = None
+    city: str | None = None

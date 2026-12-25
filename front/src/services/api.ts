@@ -250,6 +250,103 @@ export const placesApi = {
     )
   },
 
+  /** Lấy danh sách video review quanh tọa độ (phân trang theo địa điểm, mỗi quán 1 video đại diện) */
+  async getNearbyVideos(params: {
+    lat: number
+    lon: number
+    radius_m?: number
+    q?: string
+    ignore_radius?: boolean
+    limit?: number
+    offset?: number
+  }): Promise<
+    Array<{
+      video: {
+        id: string
+        platform: string
+        platform_video_id?: string | null
+        video_url: string
+        title?: string | null
+        caption?: string | null
+        thumbnail_url?: string | null
+        mp4_url?: string | null
+        author_name?: string | null
+        is_saved?: boolean
+      }
+      place: {
+        id: string
+        name: string
+        address?: string | null
+        latitude?: number | null
+        longitude?: number | null
+        category?: string | null
+        video_count?: number
+        matched_video_count?: number | null
+        is_saved?: boolean
+      }
+      distance_m?: number | null
+    }>
+  > {
+    return request(
+      '/api/v1/places/nearby-videos',
+      { method: 'GET' },
+      params as Record<string, string | number | boolean | null | undefined>,
+    )
+  },
+
+  /** Lấy toàn bộ video review của một địa điểm cụ thể (Place Review Mode) */
+  async getPlaceVideos(
+    placeId: string,
+    params?: { q?: string; limit?: number; offset?: number },
+  ): Promise<
+    Array<{
+      video: {
+        id: string
+        platform: string
+        platform_video_id?: string | null
+        video_url: string
+        title?: string | null
+        caption?: string | null
+        thumbnail_url?: string | null
+        mp4_url?: string | null
+        author_name?: string | null
+        is_saved?: boolean
+      }
+      confidence_status: string
+      matched_at: string
+    }>
+  > {
+    return request(
+      `/api/v1/places/${placeId}/videos`,
+      { method: 'GET' },
+      params as Record<string, string | number | boolean | null | undefined>,
+    )
+  },
+
+  /** Lấy danh sách Địa điểm Hot xếp theo số video review và lượt lưu (hỗ trợ phân trang offset) */
+  async getHotPlaces(limit = 20, offset = 0): Promise<
+    Array<{
+      id: string
+      name: string
+      address?: string | null
+      latitude?: number | null
+      longitude?: number | null
+      category?: string | null
+      description?: string | null
+      video_count: number
+      save_count: number
+      hot_score: number
+      platform_video_id?: string | null
+      video_url?: string | null
+      author_name?: string | null
+      video_caption?: string | null
+      thumbnail_url?: string | null
+      mp4_url?: string | null
+    }>
+  > {
+    return request('/api/v1/places/hot', { method: 'GET' }, { limit, offset })
+  },
+
   /** Lấy danh sách địa điểm người dùng đã lưu */
   async getSavedPlaces(): Promise<SavedPlaceResponse[]> {
     return request<SavedPlaceResponse[]>('/api/v1/saved/places', {
@@ -276,6 +373,44 @@ export const placesApi = {
     return request<void>(`/api/v1/saved/places/${placeId}`, {
       method: 'DELETE',
     })
+  },
+
+  /** Forward Geocoding: Tìm danh sách gợi ý địa chỉ xuất phát (hỗ trợ AbortSignal chống race-condition) */
+  async searchAddress(
+    params: { q: string; lat?: number; lon?: number; limit?: number },
+    signal?: AbortSignal,
+  ): Promise<
+    Array<{
+      label: string
+      short_name: string
+      latitude: number
+      longitude: number
+      score?: number | null
+    }>
+  > {
+    return request(
+      '/api/v1/places/geocode/search',
+      { method: 'GET', signal },
+      params as Record<string, string | number | boolean | null | undefined>,
+    )
+  },
+
+  /** Reverse Geocoding: Đổi tọa độ (lat, lon) thành địa chỉ tiếng Việt gần đúng */
+  async reverseGeocode(
+    lat: number,
+    lon: number,
+    signal?: AbortSignal,
+  ): Promise<{
+    label: string
+    street?: string | null
+    district?: string | null
+    city?: string | null
+  }> {
+    return request(
+      '/api/v1/places/geocode/reverse',
+      { method: 'GET', signal },
+      { lat, lon },
+    )
   },
 }
 

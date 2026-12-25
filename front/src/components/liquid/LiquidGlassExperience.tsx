@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import './liquid-glass.css'
-import type { DrawerMode, EngineType, SavedFoodSpotItem, VideoPlaylistItem } from './types'
+import type {
+  DrawerMode,
+  EngineType,
+  PlaceReviewState,
+  SavedFoodSpotItem,
+  VideoPlaylistItem,
+} from './types'
 import {
   PRESET_PLAYLIST,
   extractTikTokVideoId,
@@ -31,53 +37,39 @@ import {
 import { authApi, placesApi, savedApi, videosApi } from '../../services/api'
 import type { PlaceResponse } from '../../types/api'
 
-const SAVED_SPOTS_STORAGE_KEY = 'foodspot_saved_spots_v1'
-
-const INITIAL_SAVED_SPOTS: SavedFoodSpotItem[] = [
-  {
-    id: PRESET_PLAYLIST[0].id,
-    savedAt: new Date().toISOString(),
-    title: PRESET_PLAYLIST[0].title,
-    locationName: PRESET_PLAYLIST[0].locationName,
-    lat: PRESET_PLAYLIST[0].lat,
-    lng: PRESET_PLAYLIST[0].lng,
-    category: PRESET_PLAYLIST[0].category,
-    icon: PRESET_PLAYLIST[0].icon,
-    desc: PRESET_PLAYLIST[0].desc,
-    url: PRESET_PLAYLIST[0].url,
-    mp4Url: PRESET_PLAYLIST[0].mp4Url,
-    author: PRESET_PLAYLIST[0].author,
-  },
-  {
-    id: PRESET_PLAYLIST[1].id,
-    savedAt: new Date().toISOString(),
-    title: PRESET_PLAYLIST[1].title,
-    locationName: PRESET_PLAYLIST[1].locationName,
-    lat: PRESET_PLAYLIST[1].lat,
-    lng: PRESET_PLAYLIST[1].lng,
-    category: PRESET_PLAYLIST[1].category,
-    icon: PRESET_PLAYLIST[1].icon,
-    desc: PRESET_PLAYLIST[1].desc,
-    url: PRESET_PLAYLIST[1].url,
-    mp4Url: PRESET_PLAYLIST[1].mp4Url,
-    author: PRESET_PLAYLIST[1].author,
-  },
-]
+const cleanSavedAddr = (raw?: string | null): string =>
+  (raw || '')
+    .replace(/,\s*\d{5,6}\s*,\s*VNM$/i, '')
+    .replace(/,\s*VNM$/i, '')
+    .trim()
 
 interface LiquidGlassExperienceProps {
   isActive?: boolean
 }
 
 export default function LiquidGlassExperience({ isActive = true }: LiquidGlassExperienceProps) {
-<<<<<<< Updated upstream
-=======
-  const { token, logout } = useAuth()
->>>>>>> Stashed changes
+  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => authApi.isAuthenticated())
+  const token = isAuthenticated ? 'authenticated' : null
+  const logout = () => {
+    authApi.logout()
+    setIsAuthenticated(false)
+  }
   const navigate = useNavigate()
+
+  useEffect(() => {
+    const syncAuth = () => setIsAuthenticated(authApi.isAuthenticated())
+    window.addEventListener('foodspot_auth_changed', syncAuth)
+    window.addEventListener('storage', syncAuth)
+    return () => {
+      window.removeEventListener('foodspot_auth_changed', syncAuth)
+      window.removeEventListener('storage', syncAuth)
+    }
+  }, [])
   const [playlist, setPlaylist] = useState<VideoPlaylistItem[]>(PRESET_PLAYLIST)
   const [currentIndex, setCurrentIndex] = useState<number>(0)
   const [currentVideo, setCurrentVideo] = useState<VideoPlaylistItem | null>(PRESET_PLAYLIST[0])
-  const [inputValue, setInputValue] = useState<string>(PRESET_PLAYLIST[0].url)
+  const [inputValue, setInputValue] = useState<string>('')
+  const [activeSearchQuery, setActiveSearchQuery] = useState<string>('')
   const [engine, setEngine] = useState<EngineType>('mp4')
   const [drawerMode, setDrawerMode] = useState<DrawerMode | null>(null)
   const [tileStyle, setTileStyle] = useState<'dark' | 'standard'>('standard')
@@ -87,11 +79,27 @@ export default function LiquidGlassExperience({ isActive = true }: LiquidGlassEx
   })
   const [hasError, setHasError] = useState<boolean>(false)
 
+  // Tự động tắt viền đỏ cảnh báo ở ô tìm kiếm sau 2.2s để không gây nhầm lỗi kéo dài
+  useEffect(() => {
+    if (!hasError) return
+    const timer = setTimeout(() => setHasError(false), 2200)
+    return () => clearTimeout(timer)
+  }, [hasError])
+
   // Bộ lọc Khám phá Thông minh: Nổi tiếng (trending) vs Quanh vị trí (nearby)
   const [filterMode, setFilterMode] = useState<'trending' | 'nearby'>('trending')
   const [selectedRadius, setSelectedRadius] = useState<number>(5)
   const [currentHub, setCurrentHub] = useState<LocationHub>(POPULAR_HUBS[0])
   const [isLocating, setIsLocating] = useState<boolean>(false)
+
+  // Phân trang cuốn chiếu (Infinite Feed) cho tab Khám phá Nổi bật
+  const hotHasMoreRef = useRef<boolean>(true)
+  const hotLoadingMoreRef = useRef<boolean>(false)
+  const hotOffsetRef = useRef<number>(0)
+
+  // Chế độ Place Review Mode (xem toàn bộ video review của 1 quán duy nhất)
+  const [placeReviewState, setPlaceReviewState] = useState<PlaceReviewState | null>(null)
+  const placeReviewReqIdRef = useRef<number>(0)
 
   // Chế độ Chỉ đường OSRM (Miễn phí 100%)
   const [isRoutingActive, setIsRoutingActive] = useState<boolean>(false)
@@ -100,6 +108,39 @@ export default function LiquidGlassExperience({ isActive = true }: LiquidGlassEx
   const [routeData, setRouteData] = useState<RouteResult | null>(null)
   const [isRouteLoading, setIsRouteLoading] = useState<boolean>(false)
   const [routeError, setRouteError] = useState<string | null>(null)
+  const [isPickingOriginOnMap, setIsPickingOriginOnMap] = useState<boolean>(false)
+  const [isLocatingOrigin, setIsLocatingOrigin] = useState<boolean>(false)
+  const reverseGeoReqIdRef = useRef<number>(0)
+
+  // Reverse Geocoding tự động khi kéo marker / chấm bản đồ / lấy GPS (GEO-06, GEO-09)
+  const resolveOriginAddressName = useCallback(
+    async (lat: number, lng: number, fallbackLabel: string) => {
+      const reqId = ++reverseGeoReqIdRef.current
+      try {
+        const res = await placesApi.reverseGeocode(lat, lng)
+        if (reqId !== reverseGeoReqIdRef.current) return
+        if (res?.label && res.label.trim()) {
+          setCustomOrigin((prev) => {
+            if (!prev) return prev
+            if (Math.abs(prev.lat - lat) > 0.0005 || Math.abs(prev.lng - lng) > 0.0005) {
+              return prev
+            }
+            return { ...prev, name: res.label.trim() }
+          })
+        }
+      } catch {
+        if (reqId !== reverseGeoReqIdRef.current) return
+        setCustomOrigin((prev) => {
+          if (!prev) return prev
+          if (Math.abs(prev.lat - lat) > 0.0005 || Math.abs(prev.lng - lng) > 0.0005) {
+            return prev
+          }
+          return { ...prev, name: fallbackLabel }
+        })
+      }
+    },
+    [],
+  )
 
   // Điểm xuất phát: Ưu tiên điểm người dùng tự chọn/kéo thả, mặc định lấy tâm khu vực
   const routeOrigin = useMemo<RoutePoint>(() => {
@@ -109,7 +150,7 @@ export default function LiquidGlassExperience({ isActive = true }: LiquidGlassEx
     return {
       lat: currentHub.lat,
       lng: currentHub.lng,
-      name: `Tâm ${currentHub.name}`,
+      name: currentHub.id === 'user-gps' ? 'Vị trí của tôi' : `Trung tâm ${currentHub.name}`,
     }
   }, [customOrigin, currentHub])
 
@@ -118,31 +159,56 @@ export default function LiquidGlassExperience({ isActive = true }: LiquidGlassEx
     return QUICK_LANDMARKS.filter((lm) => lm.hubId === currentHub.id)
   }, [currentHub.id])
 
-  // Người dùng chọn điểm trên bản đồ hoặc kéo thả marker
-  const handleSelectOrigin = useCallback((point: RoutePoint) => {
-    setCustomOrigin(point)
-  }, [])
+  // Người dùng chọn điểm trên bản đồ, kéo thả marker, hoặc chọn từ gợi ý Forward Geocoding
+  const handleSelectOrigin = useCallback(
+    (point: RoutePoint) => {
+      const isGenericName =
+        !point.name ||
+        /đã chọn|đã chấm|kéo thả/i.test(point.name)
+      setIsPickingOriginOnMap(false)
+
+      if (isGenericName) {
+        const coordFallback = `${point.lat.toFixed(4)}, ${point.lng.toFixed(4)}`
+        setCustomOrigin({
+          lat: point.lat,
+          lng: point.lng,
+          name: 'Đang xác định địa chỉ...',
+        })
+        resolveOriginAddressName(point.lat, point.lng, coordFallback)
+      } else {
+        reverseGeoReqIdRef.current += 1
+        setCustomOrigin(point)
+      }
+    },
+    [resolveOriginAddressName],
+  )
 
   // Người dùng bấm vào gợi ý điểm xuất phát nhanh
   const handleSelectLandmark = useCallback((lm: LandmarkPreset) => {
+    reverseGeoReqIdRef.current += 1
     setCustomOrigin({
       lat: lm.lat,
       lng: lm.lng,
       name: lm.name,
     })
+    setIsPickingOriginOnMap(false)
   }, [])
 
   // Đặt lại điểm xuất phát về tâm khu vực đang chọn
   const handleResetHubOrigin = useCallback(() => {
+    reverseGeoReqIdRef.current += 1
     setCustomOrigin(null)
+    setIsPickingOriginOnMap(false)
   }, [])
 
   // Bật/tắt chế độ chỉ đường
   const handleToggleRouting = () => {
+    setHasError(false)
     setIsRoutingActive((prev) => {
       if (prev) {
         setRouteData(null)
         setRouteError(null)
+        setIsPickingOriginOnMap(false)
       }
       return !prev
     })
@@ -152,11 +218,16 @@ export default function LiquidGlassExperience({ isActive = true }: LiquidGlassEx
     setIsRoutingActive(false)
     setRouteData(null)
     setRouteError(null)
+    setIsPickingOriginOnMap(false)
   }
 
   // Tự động tính toán lộ trình OSRM khi chế độ chỉ đường bật hoặc đổi quán/phương tiện
+  const routeTargetItem = placeReviewState
+    ? placeReviewState.videos[placeReviewState.currentIndex] || placeReviewState.placeItem
+    : currentVideo
+
   useEffect(() => {
-    if (!isRoutingActive || !currentVideo) return
+    if (!isRoutingActive || !routeTargetItem) return
 
     let isCancelled = false
     queueMicrotask(() => {
@@ -167,9 +238,9 @@ export default function LiquidGlassExperience({ isActive = true }: LiquidGlassEx
     })
 
     const destPoint: RoutePoint = {
-      lat: currentVideo.lat,
-      lng: currentVideo.lng,
-      name: currentVideo.locationName || currentVideo.title,
+      lat: routeTargetItem.lat,
+      lng: routeTargetItem.lng,
+      name: routeTargetItem.locationName || routeTargetItem.title,
     }
 
     getRouteDirections(routeOrigin, destPoint, routeVehicle)
@@ -189,28 +260,111 @@ export default function LiquidGlassExperience({ isActive = true }: LiquidGlassEx
     return () => {
       isCancelled = true
     }
-  }, [isRoutingActive, currentVideo, routeOrigin, routeVehicle])
+  }, [isRoutingActive, routeTargetItem, routeOrigin, routeVehicle])
 
   const { toast, showToast } = useToast()
 
-  // Lọc playlist theo chế độ: Toàn cầu thịnh hành HOẶC Quanh vị trí bán kính R km
-  const activePlaylist = useMemo(() => {
-    if (filterMode === 'trending') {
-      return playlist
+  // Đảm bảo 1 địa điểm (placeId) luôn tương ứng tối đa 1 ghim trong Explore Mode
+  const dedupeByPlaceId = useCallback((items: VideoPlaylistItem[]): VideoPlaylistItem[] => {
+    const seen = new Set<string>()
+    const out: VideoPlaylistItem[] = []
+    for (const item of items) {
+      const key = item.placeId || `${item.lat.toFixed(5)}:${item.lng.toFixed(5)}:${item.locationName}`
+      if (!seen.has(key)) {
+        seen.add(key)
+        out.push(item)
+      }
     }
-    return filterVideosByRadius(playlist, currentHub.lat, currentHub.lng, selectedRadius)
-  }, [playlist, filterMode, currentHub, selectedRadius])
+    return out
+  }, [])
+
+  // Lọc playlist theo chế độ: Nổi bật HOẶC Quanh vị trí bán kính R km (đã gom 1 quán = 1 ghim)
+  const activePlaylist = useMemo(() => {
+    const unique = dedupeByPlaceId(playlist)
+    if (filterMode === 'trending') {
+      return unique
+    }
+    return filterVideosByRadius(unique, currentHub.lat, currentHub.lng, selectedRadius)
+  }, [playlist, filterMode, currentHub, selectedRadius, dedupeByPlaceId])
+
+  // Video và danh sách thực tế đang hiển thị (tách biệt Explore Mode vs Place Review Mode)
+  const isPlaceReviewMode = placeReviewState !== null
+  const displayedPlaylist = isPlaceReviewMode ? placeReviewState.videos : activePlaylist
+  const displayedIndex = isPlaceReviewMode ? placeReviewState.currentIndex : currentIndex
+  const displayedVideo = isPlaceReviewMode
+    ? placeReviewState.videos[placeReviewState.currentIndex] || placeReviewState.placeItem
+    : currentVideo
 
   // Đồng bộ video đang phát khi activePlaylist thay đổi mà không gây cascading render
-  if (activePlaylist.length > 0 && !activePlaylist.some((p) => p.id === currentVideo?.id)) {
+  // Lưu ý: ở chế độ 'nearby' giữ nguyên tâm camera tại ghim hồng (GPS / tâm khu vực), không tự kéo sang quán đầu tiên
+  if (
+    !isPlaceReviewMode &&
+    activePlaylist.length > 0 &&
+    !activePlaylist.some((p) => p.id === currentVideo?.id)
+  ) {
     const first = activePlaylist[0]
     setCurrentIndex(0)
     setCurrentVideo(first)
-    setInputValue(first.url)
-    setTargetLocation({ lat: first.lat, lng: first.lng })
+    if (filterMode !== 'nearby') {
+      setTargetLocation({ lat: first.lat, lng: first.lng })
+    }
   }
 
-  // Chuyển video theo vị trí trong playlist đang lọc
+  // Tải thêm trang tiếp theo cho tab Nổi bật khi người dùng lướt gần cuối danh sách
+  const loadMoreHotPlaces = useCallback(async () => {
+    if (
+      filterMode !== 'trending' ||
+      activeSearchQuery ||
+      !hotHasMoreRef.current ||
+      hotLoadingMoreRef.current
+    ) {
+      return
+    }
+    hotLoadingMoreRef.current = true
+    try {
+      const pageSize = 20
+      const nextPage = await placesApi.getHotPlaces(pageSize, hotOffsetRef.current)
+      const valid = (nextPage || []).filter(
+        (p): p is typeof p & { latitude: number; longitude: number } =>
+          typeof p.latitude === 'number' && typeof p.longitude === 'number',
+      )
+      hotOffsetRef.current += nextPage.length
+      if (nextPage.length < pageSize) {
+        hotHasMoreRef.current = false
+      }
+      if (valid.length > 0) {
+        const mapped: VideoPlaylistItem[] = valid.map((p) => {
+          const effectiveVideoId =
+            p.platform_video_id || extractTikTokVideoId(p.video_url || '') || p.id
+          return {
+            id: effectiveVideoId,
+            placeId: p.id,
+            url: p.video_url || '',
+            title: p.name,
+            author: p.author_name ? `@${p.author_name}` : '@foodspot',
+            locationName: p.name,
+            address: p.address || undefined,
+            lat: p.latitude,
+            lng: p.longitude,
+            category: p.category || 'Quán ăn',
+            icon: '🍜',
+            desc: p.address || p.description || 'Địa điểm nổi bật trên Food Spot',
+            gmapQuery: `${p.name}, ${p.address || ''}`,
+            thumbnailUrl: p.thumbnail_url || undefined,
+            mp4Url: p.mp4_url || undefined,
+            videoCount: Math.max(1, Number(p.video_count || 1)),
+          }
+        })
+        setPlaylist((prev) => dedupeByPlaceId([...prev, ...mapped]))
+      }
+    } catch {
+      // ignore transient pagination errors
+    } finally {
+      hotLoadingMoreRef.current = false
+    }
+  }, [filterMode, activeSearchQuery, dedupeByPlaceId])
+
+  // Chuyển quán theo vị trí trong Explore Mode
   const playVideoByIndex = useCallback(
     (index: number) => {
       if (activePlaylist.length === 0) return
@@ -218,204 +372,498 @@ export default function LiquidGlassExperience({ isActive = true }: LiquidGlassEx
       const item = activePlaylist[nextIndex]
       setCurrentIndex(nextIndex)
       setCurrentVideo(item)
-      setInputValue(item.url)
       setTargetLocation({ lat: item.lat, lng: item.lng })
       setHasError(false)
+      // Khi lướt gần hết trang hiện tại ở tab Nổi bật -> tự nạp thêm trang kế tiếp
+      if (activePlaylist.length - nextIndex <= 3) {
+        loadMoreHotPlaces()
+      }
     },
-    [activePlaylist],
+    [activePlaylist, loadMoreHotPlaces],
+  )
+
+  // Thoát Place Review Mode -> khôi phục nguyên trạng thái Explore Mode trước đó
+  const exitPlaceReviewMode = useCallback(() => {
+    placeReviewReqIdRef.current += 1
+    setPlaceReviewState(null)
+    if (currentVideo) {
+      setTargetLocation({ lat: currentVideo.lat, lng: currentVideo.lng })
+    }
+  }, [currentVideo])
+
+  // Vào Place Review Mode: nạp toàn bộ video review của 1 quán (ưu tiên video khớp từ khóa)
+  const openPlaceReviewMode = useCallback(
+    async (placeItem: VideoPlaylistItem, keywordOverride?: string) => {
+      if (!placeItem.placeId) return
+      const reqId = ++placeReviewReqIdRef.current
+      const kw = (keywordOverride !== undefined ? keywordOverride : activeSearchQuery).trim()
+
+      // Đồng bộ quán đang chọn ở Explore để khi bấm "Quay lại" đứng đúng quán này
+      const idxInExplore = activePlaylist.findIndex(
+        (p) => (p.placeId && p.placeId === placeItem.placeId) || p.id === placeItem.id,
+      )
+      if (idxInExplore >= 0) {
+        setCurrentIndex(idxInExplore)
+        setCurrentVideo(activePlaylist[idxInExplore])
+      }
+      setTargetLocation({ lat: placeItem.lat, lng: placeItem.lng })
+
+      // Hiện ngay trạng thái Place Review với video hiện tại trong lúc tải toàn bộ danh sách
+      setPlaceReviewState({
+        placeId: placeItem.placeId,
+        placeName: placeItem.locationName,
+        placeItem,
+        videos: [placeItem],
+        currentIndex: 0,
+        isLoading: true,
+      })
+
+      try {
+        const res = await placesApi.getPlaceVideos(placeItem.placeId, {
+          q: kw || undefined,
+          limit: 50,
+        })
+        if (reqId !== placeReviewReqIdRef.current) return
+
+        const mapped: VideoPlaylistItem[] = (res || []).map((row) => ({
+          id: row.video.platform_video_id || extractTikTokVideoId(row.video.video_url || '') || row.video.id,
+          placeId: placeItem.placeId,
+          videoId: row.video.id,
+          url: row.video.video_url,
+          title: row.video.title || placeItem.locationName,
+          author: row.video.author_name ? `@${row.video.author_name}` : '@foodspot',
+          locationName: placeItem.locationName,
+          address: placeItem.address,
+          lat: placeItem.lat,
+          lng: placeItem.lng,
+          gmapQuery: placeItem.gmapQuery || `${placeItem.locationName}, ${placeItem.address || ''}`,
+          category: placeItem.category || 'Quán ăn',
+          icon: placeItem.icon || '🍜',
+          desc: placeItem.address || placeItem.desc,
+          thumbnailUrl: row.video.thumbnail_url || placeItem.thumbnailUrl,
+          mp4Url: row.video.mp4_url || undefined,
+          distanceKm: placeItem.distanceKm,
+          videoCount: res.length,
+          matchedVideoCount: placeItem.matchedVideoCount,
+          isSaved: Boolean(row.video.is_saved),
+        }))
+
+        if (mapped.length > 0) {
+          setPlaceReviewState({
+            placeId: placeItem.placeId,
+            placeName: placeItem.locationName,
+            placeItem: { ...placeItem, videoCount: mapped.length },
+            videos: mapped,
+            currentIndex: 0,
+            isLoading: false,
+          })
+        } else {
+          setPlaceReviewState((prev) => (prev ? { ...prev, isLoading: false } : null))
+        }
+      } catch (err) {
+        if (reqId !== placeReviewReqIdRef.current) return
+        console.warn('Lỗi tải danh sách video của quán:', err)
+        setPlaceReviewState((prev) => (prev ? { ...prev, isLoading: false } : null))
+        showToast('error', 'Không tải được video', 'Không thể lấy toàn bộ video review của quán này.')
+      }
+    },
+    [activePlaylist, activeSearchQuery, showToast],
+  )
+
+  // Điều hướng Lên/Xuống thống nhất cho cả Explore Mode lẫn Place Review Mode
+  const stepVideo = useCallback(
+    (delta: number) => {
+      if (placeReviewState) {
+        const total = placeReviewState.videos.length
+        if (total <= 1) return
+        setPlaceReviewState((prev) => {
+          if (!prev || prev.videos.length <= 1) return prev
+          const nextIdx = (prev.currentIndex + delta + prev.videos.length) % prev.videos.length
+          return { ...prev, currentIndex: nextIdx }
+        })
+        return
+      }
+      playVideoByIndex(currentIndex + delta)
+    },
+    [placeReviewState, currentIndex, playVideoByIndex],
+  )
+
+  // Nhấn vào 1 ghim trên bản đồ: nếu đang ở Place Review Mode thì thoát về Explore và chọn quán mới
+  const handleSelectMapPin = useCallback(
+    (index: number) => {
+      if (placeReviewState) {
+        placeReviewReqIdRef.current += 1
+        setPlaceReviewState(null)
+      }
+      playVideoByIndex(index)
+    },
+    [placeReviewState, playVideoByIndex],
   )
 
   // ============================================================================
-  // Bộ Sưu Tập Món & Quán Đã Lưu (Hợp nhất Video + Địa điểm)
+  // Bộ Sưu Tập Món & Quán Đã Lưu (100% dữ liệu thật theo tài khoản từ Backend)
   // ============================================================================
-  const [savedSpots, setSavedSpots] = useState<SavedFoodSpotItem[]>(() => {
-    try {
-      const stored = localStorage.getItem(SAVED_SPOTS_STORAGE_KEY)
-      if (stored) {
-        return JSON.parse(stored)
-      }
-    } catch {
-      // ignore
-    }
-    return INITIAL_SAVED_SPOTS
-  })
+  const [savedSpots, setSavedSpots] = useState<SavedFoodSpotItem[]>([])
+  const [savedPlaces, setSavedPlaces] = useState<SavedPlaceItem[]>([])
 
-  // Lưu danh sách vào localStorage để duy trì trạng thái mượt mà
-  useEffect(() => {
-    try {
-      localStorage.setItem(SAVED_SPOTS_STORAGE_KEY, JSON.stringify(savedSpots))
-    } catch {
-      // ignore
-    }
-  }, [savedSpots])
-
-  // Video hiện tại đã được lưu trong bộ sưu tập hay chưa
+  // Video hiện tại đã được lưu trong bảng saved_videos hay chưa (Tách bạch 100% với Lưu địa điểm)
   const isCurrentVideoSaved = useMemo(() => {
-    if (!currentVideo) return false
+    if (!displayedVideo || !isAuthenticated) return false
     return savedSpots.some(
-      (s) => s.id === currentVideo.id || (s.url && s.url === currentVideo.url),
+      (s) =>
+        s.id === displayedVideo.id ||
+        (s.videoId && displayedVideo.videoId && s.videoId === displayedVideo.videoId) ||
+        (s.url && displayedVideo.url && s.url === displayedVideo.url),
     )
-  }, [currentVideo, savedSpots])
+  }, [displayedVideo, savedSpots, isAuthenticated])
 
-  // Thao tác Lưu / Bỏ lưu Video (Video vốn luôn liên kết với Địa điểm quán ăn)
-  const handleToggleSaveCurrent = useCallback(() => {
-    if (!currentVideo) return
+  // Địa điểm hiện tại đã được lưu trong bảng saved_places hay chưa (Tách bạch 100% với Lưu video)
+  const isCurrentPlaceSaved = useMemo(() => {
+    if (!displayedVideo?.placeId || !isAuthenticated) return false
+    return savedPlaces.some((p) => p.placeId === displayedVideo.placeId)
+  }, [displayedVideo, savedPlaces, isAuthenticated])
 
-    const existingIndex = savedSpots.findIndex(
-      (s) => s.id === currentVideo.id || (s.url && s.url === currentVideo.url),
+  // 1. Thao tác Lưu / Bỏ lưu VIDEO (Nút 🔖 cạnh khung video -> chỉ tác động saved_videos)
+  const handleToggleSaveVideo = useCallback(() => {
+    if (!displayedVideo) return
+    if (!authApi.isAuthenticated()) {
+      showToast('info', 'Yêu cầu đăng nhập', 'Vui lòng đăng nhập để lưu video yêu thích.')
+      return
+    }
+
+    const existingVidIdx = savedSpots.findIndex(
+      (s) =>
+        s.id === displayedVideo.id ||
+        (s.videoId && displayedVideo.videoId && s.videoId === displayedVideo.videoId) ||
+        (s.url && displayedVideo.url && s.url === displayedVideo.url),
     )
 
-    if (existingIndex >= 0) {
-      const updated = savedSpots.filter((_, idx) => idx !== existingIndex)
-      setSavedSpots(updated)
+    if (existingVidIdx >= 0) {
+      const targetSpot = savedSpots[existingVidIdx]
+      setSavedSpots((prev) => prev.filter((_, idx) => idx !== existingVidIdx))
+      savedApi.toggleSaveVideo(targetSpot.videoId || targetSpot.id, true).catch(() => {})
       showToast(
         'info',
-        'Đã bỏ lưu',
-        `Đã gỡ video "${currentVideo.locationName || currentVideo.title}" khỏi Bộ sưu tập`,
+        'Đã bỏ lưu video',
+        `Đã gỡ video review "${displayedVideo.locationName || displayedVideo.title}" khỏi danh sách`,
       )
-      // Chỉ lưu video, không cần lưu quán riêng
-      savedApi.toggleSaveVideo(currentVideo.id, true).catch(() => {})
     } else {
+      const cleanAddr = cleanSavedAddr(displayedVideo.address || displayedVideo.desc)
+      const cleanAuthor = displayedVideo.author
+        ? displayedVideo.author.replace(/^@/, '')
+        : undefined
       const newSpot: SavedFoodSpotItem = {
-        id: currentVideo.id,
+        id: displayedVideo.id,
         savedAt: new Date().toISOString(),
-        title: currentVideo.title,
-        locationName: currentVideo.locationName || currentVideo.title,
-        lat: currentVideo.lat,
-        lng: currentVideo.lng,
-        category: currentVideo.category,
-        icon: currentVideo.icon,
-        desc: currentVideo.desc,
-        url: currentVideo.url,
-        mp4Url: currentVideo.mp4Url,
-        author: currentVideo.author,
+        title: displayedVideo.locationName || displayedVideo.title,
+        locationName: displayedVideo.locationName || displayedVideo.title,
+        lat: displayedVideo.lat,
+        lng: displayedVideo.lng,
+        category: displayedVideo.category || 'Quán ăn',
+        icon: '🍜',
+        desc: cleanAddr,
+        url: displayedVideo.url,
+        mp4Url: displayedVideo.mp4Url,
+        videoId: displayedVideo.videoId,
+        placeId: displayedVideo.placeId,
+        author: cleanAuthor,
+        thumbnailUrl: displayedVideo.thumbnailUrl,
       }
-      setSavedSpots([newSpot, ...savedSpots])
+      setSavedSpots((prev) => [newSpot, ...prev])
+      savedApi.toggleSaveVideo(displayedVideo.videoId || displayedVideo.id, false).catch(() => {})
       showToast(
         'success',
         'Đã lưu video',
-        `Đã lưu video review kèm địa điểm "${currentVideo.locationName}"!`,
+        `Đã thêm video review "${displayedVideo.locationName || displayedVideo.title}" vào mục Video đã lưu`,
       )
-      // Chỉ lưu video, không cần lưu quán riêng
-      savedApi.toggleSaveVideo(currentVideo.id, false).catch(() => {})
     }
-  }, [currentVideo, savedSpots, showToast])
+  }, [displayedVideo, savedSpots, showToast])
 
-  // Bỏ lưu trực tiếp video từ trong Drawer
+  // 2. Thao tác Lưu / Bỏ lưu ĐỊA ĐIỂM (Nút 🔖 trên Popup ghim -> chỉ tác động saved_places)
+  const handleToggleSavePlace = useCallback(() => {
+    if (!displayedVideo?.placeId) return
+    if (!authApi.isAuthenticated()) {
+      showToast('info', 'Yêu cầu đăng nhập', 'Vui lòng đăng nhập để lưu địa điểm yêu thích.')
+      return
+    }
+
+    const placeId = displayedVideo.placeId
+    const exists = savedPlaces.some((p) => p.placeId === placeId)
+
+    if (exists) {
+      setSavedPlaces((prev) => prev.filter((p) => p.placeId !== placeId))
+      placesApi.unsavePlace(placeId).catch(() => {})
+      showToast(
+        'info',
+        'Đã bỏ lưu địa điểm',
+        `Đã gỡ "${displayedVideo.locationName}" khỏi mục Địa điểm đã lưu`,
+      )
+    } else {
+      const cleanAddr = cleanSavedAddr(displayedVideo.address || displayedVideo.desc)
+      setSavedPlaces((prev) => [
+        {
+          id: placeId,
+          placeId,
+          name: displayedVideo.locationName || displayedVideo.title,
+          address: cleanAddr || 'Đã định vị trên bản đồ',
+          lat: displayedVideo.lat,
+          lng: displayedVideo.lng,
+          category: displayedVideo.category || 'Quán ăn',
+          icon: '📍',
+          thumbnailUrl: displayedVideo.thumbnailUrl,
+          videoCount: displayedVideo.videoCount || 1,
+          videos: [],
+        },
+        ...prev,
+      ])
+      placesApi.savePlace(placeId).catch(() => {})
+      showToast(
+        'success',
+        'Đã lưu địa điểm',
+        `Đã thêm "${displayedVideo.locationName}" vào mục Địa điểm đã lưu`,
+      )
+    }
+  }, [displayedVideo, savedPlaces, showToast])
+
+  // Bỏ lưu trực tiếp video từ tab "Video đã lưu" trong Drawer (chỉ tác động saved_videos)
   const handleUnsaveSpot = useCallback(
     (spotId: string) => {
-      setSavedSpots((prev) => {
-        const target = prev.find((s) => s.id === spotId)
-        const filtered = prev.filter((s) => s.id !== spotId)
-        if (target) {
-          showToast('info', 'Đã bỏ lưu', `Đã gỡ "${target.title}" khỏi danh sách`)
-          savedApi.toggleSaveVideo(spotId, true).catch(() => {})
-        }
-        return filtered
-      })
+      const target = savedSpots.find((s) => s.id === spotId || s.videoId === spotId)
+      setSavedSpots((prev) => prev.filter((s) => s.id !== spotId && s.videoId !== spotId))
+      if (target) {
+        savedApi.toggleSaveVideo(target.videoId || target.id, true).catch(() => {})
+        showToast('info', 'Đã bỏ lưu video', `Đã gỡ video "${target.locationName || target.title}"`)
+      }
     },
-    [showToast],
+    [savedSpots, showToast],
+  )
+
+  // Bỏ lưu trực tiếp địa điểm từ tab "Địa điểm đã lưu" trong Drawer (chỉ tác động saved_places)
+  const handleUnsavePlace = useCallback(
+    (placeId: string) => {
+      const target = savedPlaces.find((p) => p.placeId === placeId || p.id === placeId)
+      setSavedPlaces((prev) => prev.filter((p) => p.placeId !== placeId && p.id !== placeId))
+      placesApi.unsavePlace(placeId).catch(() => {})
+      if (target) {
+        showToast('info', 'Đã bỏ lưu địa điểm', `Đã gỡ "${target.name}" khỏi Địa điểm đã lưu`)
+      }
+    },
+    [savedPlaces, showToast],
   )
 
   // Chọn video từ Drawer: Bay tới tọa độ và phát video
   const handleSelectSavedSpot = useCallback(
     (spot: SavedFoodSpotItem) => {
+      placeReviewReqIdRef.current += 1
+      setPlaceReviewState(null)
       const foundIdx = activePlaylist.findIndex(
-        (item) => item.id === spot.id || (spot.url && item.url === spot.url),
+        (item) =>
+          item.id === spot.id ||
+          (spot.placeId && item.placeId === spot.placeId) ||
+          (spot.url && item.url === spot.url),
       )
       if (foundIdx >= 0) {
         playVideoByIndex(foundIdx)
       } else {
+        setFilterMode('trending')
         setTargetLocation({ lat: spot.lat, lng: spot.lng })
       }
     },
     [activePlaylist, playVideoByIndex],
   )
 
-  // Chọn địa điểm quán ăn từ Drawer (Option 2): Bay camera tới quán và phát video review tương ứng
+  // Chọn địa điểm quán ăn từ tab "Địa điểm" trong Đã lưu:
+  // - Nếu quán có >= 2 video review -> bay tới quán và tự mở Place Review Mode (xem đủ toàn bộ review)
+  // - Nếu quán có 1 video -> bay tới ghim quán ở Explore Mode
   const handleSelectSavedPlace = useCallback(
     (place: SavedPlaceItem) => {
-      setTargetLocation({ lat: place.lat, lng: place.lng })
-      if (place.videos && place.videos.length > 0) {
-        const firstVid = place.videos[0]
-        const foundIdx = activePlaylist.findIndex(
-          (item) => item.id === firstVid.id || (firstVid.url && item.url === firstVid.url),
-        )
-        if (foundIdx >= 0) {
-          playVideoByIndex(foundIdx)
-        }
+      const foundIdx = activePlaylist.findIndex(
+        (item) =>
+          (place.placeId && item.placeId === place.placeId) ||
+          (Math.abs(item.lat - place.lat) < 0.0002 && Math.abs(item.lng - place.lng) < 0.0002),
+      )
+
+      if ((place.videoCount || 1) >= 2 && place.placeId) {
+        const baseItem: VideoPlaylistItem =
+          foundIdx >= 0
+            ? activePlaylist[foundIdx]
+            : {
+                id: place.placeId,
+                placeId: place.placeId,
+                url: '',
+                title: place.name,
+                author: '@foodspot',
+                locationName: place.name,
+                address: place.address,
+                lat: place.lat,
+                lng: place.lng,
+                category: place.category || 'Quán ăn',
+                icon: '🍜',
+                desc: place.address,
+                thumbnailUrl: place.thumbnailUrl,
+                videoCount: place.videoCount,
+              }
+        openPlaceReviewMode(baseItem)
+        return
+      }
+
+      placeReviewReqIdRef.current += 1
+      setPlaceReviewState(null)
+      if (foundIdx >= 0) {
+        playVideoByIndex(foundIdx)
+      } else {
+        setFilterMode('trending')
+        setTargetLocation({ lat: place.lat, lng: place.lng })
       }
     },
-    [activePlaylist, playVideoByIndex],
+    [activePlaylist, playVideoByIndex, openPlaceReviewMode],
   )
 
   // ============================================================================
   // TẢI DỮ LIỆU THẬT TỪ BACKEND (/places và /saved/videos)
   // ============================================================================
-  // 1. Tải danh sách địa điểm thật từ Backend
+  // 1. Tải danh sách quán theo chế độ: Nổi bật (Top 20 Hot) vs Quanh đây (PostGIS bán kính X km)
   useEffect(() => {
+    if (activeSearchQuery) return
     let isCancelled = false
-    async function loadPlacesFromBackend() {
+
+    async function loadPlacesByMode() {
       try {
-        const places = await placesApi.getPlaces({ limit: 50 })
-        if (!isCancelled && places && places.length > 0) {
-          const validPlaces = places.filter(
+        if (filterMode === 'trending') {
+          const pageSize = 20
+          hotOffsetRef.current = 0
+          hotHasMoreRef.current = true
+          const hot = await placesApi.getHotPlaces(pageSize, 0)
+          if (isCancelled) return
+          hotOffsetRef.current = hot.length
+          hotHasMoreRef.current = hot.length >= pageSize
+          const valid = (hot || []).filter(
             (p): p is typeof p & { latitude: number; longitude: number } =>
               typeof p.latitude === 'number' && typeof p.longitude === 'number',
           )
-          if (validPlaces.length > 0) {
-            const dynamicList: VideoPlaylistItem[] = validPlaces.map((p) => {
-              const effectiveVideoId =
-                p.platform_video_id || extractTikTokVideoId(p.video_url || '') || p.id
-              const effectiveUrl =
-                p.video_url || `https://www.tiktok.com/@foodspot/video/${effectiveVideoId}`
-              return {
-                id: effectiveVideoId,
-                placeId: p.id,
-                url: effectiveUrl,
-                title: p.name,
-                author: p.category || 'Food Spot Review',
-                locationName: p.name,
-                address: p.normalized_address || p.address || undefined,
-                lat: p.latitude,
-                lng: p.longitude,
-                category: p.category || 'Món ngon',
-                icon: '🍽️',
-                desc: p.normalized_address || p.address || p.description || 'Địa điểm ẩm thực tuyển chọn',
-                gmapQuery: `${p.name}, ${p.normalized_address || p.address || ''}`,
-              }
-            })
-            setPlaylist(dynamicList)
-            if (dynamicList.length > 0) {
-              setCurrentVideo(dynamicList[0])
-              setInputValue(dynamicList[0].url)
-              setTargetLocation({ lat: dynamicList[0].lat, lng: dynamicList[0].lng })
+          const mapped: VideoPlaylistItem[] = valid.map((p) => {
+            const effectiveVideoId =
+              p.platform_video_id || extractTikTokVideoId(p.video_url || '') || p.id
+            const effectiveUrl = p.video_url || ''
+            return {
+              id: effectiveVideoId,
+              placeId: p.id,
+              url: effectiveUrl,
+              title: p.name,
+              author: p.author_name ? `@${p.author_name}` : '@foodspot',
+              locationName: p.name,
+              address: p.address || undefined,
+              lat: p.latitude,
+              lng: p.longitude,
+              category: p.category || 'Quán ăn',
+              icon: '🍜',
+              desc: p.address || p.description || 'Địa điểm nổi bật trên Food Spot',
+              gmapQuery: `${p.name}, ${p.address || ''}`,
+              thumbnailUrl: p.thumbnail_url || undefined,
+              mp4Url: p.mp4_url || undefined,
+              videoCount: Math.max(1, Number(p.video_count || 1)),
             }
+          })
+          const uniqueMapped = dedupeByPlaceId(mapped)
+          setPlaylist(uniqueMapped)
+          if (uniqueMapped.length > 0) {
+            setCurrentIndex(0)
+            setCurrentVideo(uniqueMapped[0])
+            setTargetLocation({ lat: uniqueMapped[0].lat, lng: uniqueMapped[0].lng })
+          } else {
+            setCurrentIndex(0)
+            setCurrentVideo(null)
+          }
+        } else {
+          const items = await placesApi.getNearbyVideos({
+            lat: currentHub.lat,
+            lon: currentHub.lng,
+            radius_m: selectedRadius * 1000,
+            limit: 50,
+          })
+          if (isCancelled) return
+          const mapped: VideoPlaylistItem[] = (items || []).map((it) => ({
+            id: it.video.platform_video_id || it.video.id,
+            placeId: it.place.id,
+            videoId: it.video.id,
+            url: it.video.video_url,
+            title: it.video.title || it.place.name,
+            author: it.video.author_name ? `@${it.video.author_name}` : '@foodspot',
+            locationName: it.place.name,
+            address: it.place.address || undefined,
+            lat: it.place.latitude || currentHub.lat,
+            lng: it.place.longitude || currentHub.lng,
+            category: it.place.category || 'Quán ăn',
+            icon: '🍜',
+            desc: it.place.address || 'Địa điểm ẩm thực quanh đây',
+            gmapQuery: `${it.place.name}, ${it.place.address || ''}`,
+            thumbnailUrl: it.video.thumbnail_url || undefined,
+            mp4Url: it.video.mp4_url || undefined,
+            distanceKm:
+              typeof it.distance_m === 'number'
+                ? Number((it.distance_m / 1000).toFixed(1))
+                : undefined,
+            videoCount: Math.max(1, Number(it.place.video_count || 1)),
+            matchedVideoCount: it.place.matched_video_count ?? undefined,
+            isSaved: Boolean(it.video.is_saved || it.place.is_saved),
+          }))
+          const uniqueMapped = dedupeByPlaceId(mapped)
+          setPlaylist(uniqueMapped)
+          if (uniqueMapped.length > 0) {
+            setCurrentIndex(0)
+            setCurrentVideo(uniqueMapped[0])
+            // Không gọi setTargetLocation ở đây để giữ ghim hồng (GPS / tâm bán kính) ở chính giữa bản đồ
+          } else {
+            setCurrentIndex(0)
+            setCurrentVideo(null)
           }
         }
       } catch (err) {
-        console.warn('Backend chưa có dữ liệu hoặc offline, sử dụng danh sách khởi tạo:', err)
+        console.warn('Lỗi tải danh sách quán từ backend:', err)
       }
     }
-    loadPlacesFromBackend()
+
+    loadPlacesByMode()
     return () => {
       isCancelled = true
     }
-  }, [])
+  }, [filterMode, currentHub.lat, currentHub.lng, selectedRadius, activeSearchQuery])
 
-  // 2. Tải danh sách video đã lưu từ Backend nếu đã đăng nhập
+  // 2. Tải đồng bộ cả Video đã lưu (/saved/videos) lẫn Địa điểm đã lưu (/saved/places) theo tài khoản đăng nhập
   useEffect(() => {
+    if (!isAuthenticated) {
+      setSavedSpots([])
+      setSavedPlaces([])
+      return
+    }
     let isCancelled = false
     async function loadSavedFromBackend() {
-      if (!authApi.isAuthenticated()) return
-      try {
-        const res = await savedApi.getSavedVideos(50, 0)
-        if (!isCancelled && Array.isArray(res) && res.length > 0) {
-          const loaded: SavedFoodSpotItem[] = res.map((item) => ({
-            id: item.video.id,
+      const [videosResult, placesResult] = await Promise.allSettled([
+        savedApi.getSavedVideos(50, 0),
+        placesApi.getSavedPlaces(),
+      ])
+      if (isCancelled) return
+
+      if (videosResult.status === 'fulfilled' && Array.isArray(videosResult.value)) {
+        const loadedVideos: SavedFoodSpotItem[] = videosResult.value.map((item) => {
+          const cleanAddr = cleanSavedAddr(
+            item.place?.normalized_address || item.place?.address || item.video.caption,
+          )
+          const displayTitle =
+            item.place?.name ||
+            (item.video.title && item.video.title !== 'Video review ẩm thực'
+              ? item.video.title
+              : '') ||
+            item.video.caption ||
+            'Video review'
+          return {
+            id:
+              item.video.platform_video_id ||
+              extractTikTokVideoId(item.video.video_url || '') ||
+              item.video.id,
             savedAt: item.saved_at,
-            title: item.video.title || item.video.caption || 'Video review',
-            locationName: item.place?.name || 'Quán ăn',
+            title: displayTitle,
+            locationName: item.place?.name || displayTitle,
             lat:
               typeof item.place?.latitude === 'number'
                 ? item.place.latitude
@@ -424,25 +872,52 @@ export default function LiquidGlassExperience({ isActive = true }: LiquidGlassEx
               typeof item.place?.longitude === 'number'
                 ? item.place.longitude
                 : currentHub.lng,
-            category: item.place?.category || 'Ẩm thực',
+            category: item.place?.category || 'Quán ăn',
             icon: '🍜',
-            desc: item.place?.address || item.video.caption || '',
+            desc: cleanAddr,
             url: item.video.video_url,
-            author: item.video.author_name || undefined,
+            author: item.video.author_name
+              ? item.video.author_name.replace(/^@/, '')
+              : undefined,
             videoId: item.video.id,
             placeId: item.place?.id,
+            thumbnailUrl: item.video.thumbnail_url || undefined,
+          }
+        })
+        setSavedSpots(loadedVideos)
+      }
+
+      if (placesResult.status === 'fulfilled' && Array.isArray(placesResult.value)) {
+        const loadedPlaces: SavedPlaceItem[] = placesResult.value
+          .filter((row) => row.place && row.place.name)
+          .map((row) => ({
+            id: row.place.id,
+            placeId: row.place.id,
+            name: row.place.name,
+            address:
+              cleanSavedAddr(row.place.normalized_address || row.place.address) ||
+              'Đã định vị trên bản đồ',
+            lat:
+              typeof row.place.latitude === 'number'
+                ? row.place.latitude
+                : currentHub.lat,
+            lng:
+              typeof row.place.longitude === 'number'
+                ? row.place.longitude
+                : currentHub.lng,
+            category: row.place.category || 'Quán ăn',
+            icon: '📍',
+            videoCount: row.video_count || 0,
+            videos: [],
           }))
-          setSavedSpots(loaded)
-        }
-      } catch (err) {
-        console.warn('Chưa thể lấy saved videos từ backend:', err)
+        setSavedPlaces(loadedPlaces)
       }
     }
     loadSavedFromBackend()
     return () => {
       isCancelled = true
     }
-  }, [currentHub.lat, currentHub.lng])
+  }, [isAuthenticated, currentHub.lat, currentHub.lng])
 
   // Đồng bộ và nhảy đến video/tọa độ tương ứng khi điều hướng từ Trang chủ
   const location = useLocation()
@@ -500,15 +975,17 @@ export default function LiquidGlassExperience({ isActive = true }: LiquidGlassEx
     }
   }, [filterMode, currentHub, selectedRadius])
 
-  // Chuyển đổi giữa chế độ Nổi tiếng và Quanh đây
+  // Chuyển đổi giữa chế độ Nổi tiếng và Quanh đây (luôn về Explore Mode)
   const handleFilterModeChange = (mode: 'trending' | 'nearby') => {
+    placeReviewReqIdRef.current += 1
+    setPlaceReviewState(null)
     setFilterMode(mode)
     if (mode === 'trending') {
-      showToast('info', 'Video Thịnh Hành', 'Đang hiển thị các video nổi tiếng đặc sắc nhất')
+      showToast('info', 'Khám phá Nổi bật', 'Xếp theo độ nổi bật — lướt tiếp để xem thêm quán')
     } else {
       showToast(
         'info',
-        'Quanh vị trí',
+        'Quanh đây',
         `Đang quét trong bán kính ${selectedRadius} km quanh ${currentHub.name}`,
       )
     }
@@ -516,12 +993,16 @@ export default function LiquidGlassExperience({ isActive = true }: LiquidGlassEx
 
   // Đổi bán kính km
   const handleRadiusChange = (km: number) => {
+    placeReviewReqIdRef.current += 1
+    setPlaceReviewState(null)
     setSelectedRadius(km)
     showToast('info', 'Thay đổi bán kính', `Bán kính quét: ${km} km quanh ${currentHub.name}`)
   }
 
   // Đổi thành phố / tâm vị trí
   const handleSelectHub = (hub: LocationHub) => {
+    placeReviewReqIdRef.current += 1
+    setPlaceReviewState(null)
     setCurrentHub(hub)
     showToast('info', 'Đổi khu vực', `Đã chuyển tâm điểm tới ${hub.name}`)
   }
@@ -532,6 +1013,8 @@ export default function LiquidGlassExperience({ isActive = true }: LiquidGlassEx
       showToast('error', 'Không hỗ trợ GPS', 'Trình duyệt không hỗ trợ Geolocation.')
       return
     }
+    placeReviewReqIdRef.current += 1
+    setPlaceReviewState(null)
     setIsLocating(true)
     showToast('info', 'Đang định vị...', 'Đang lấy tọa độ GPS từ thiết bị của bạn')
     navigator.geolocation.getCurrentPosition(
@@ -563,20 +1046,6 @@ export default function LiquidGlassExperience({ isActive = true }: LiquidGlassEx
     )
   }
 
-<<<<<<< Updated upstream
-  // Xử lý gửi link tìm kiếm & trích xuất qua AI Server trên Colab
-=======
-  const activeWsRef = useRef<WebSocket | null>(null)
-
-  useEffect(() => {
-    return () => {
-      if (activeWsRef.current) {
-        activeWsRef.current.close()
-        activeWsRef.current = null
-      }
-    }
-  }, [])
-
   const handleRequireLogin = useCallback(() => {
     showToast(
       'info',
@@ -586,17 +1055,121 @@ export default function LiquidGlassExperience({ isActive = true }: LiquidGlassEx
     setTimeout(() => navigate('/login'), 600)
   }, [showToast, navigate])
 
-  // Xử lý gửi link tìm kiếm / phân tích AI
->>>>>>> Stashed changes
+  // Tìm kiếm quán ăn theo từ khóa (tìm trên Tên quán, Địa chỉ, Caption, Lời thoại STT)
+  const runKeywordSearch = useCallback(
+    async (keyword: string) => {
+      placeReviewReqIdRef.current += 1
+      setPlaceReviewState(null)
+      try {
+        const items = await placesApi.getNearbyVideos({
+          lat: currentHub.lat,
+          lon: currentHub.lng,
+          radius_m: selectedRadius * 1000,
+          q: keyword,
+          ignore_radius: filterMode === 'trending',
+          limit: 50,
+        })
+        if (items && items.length > 0) {
+          const mapped: VideoPlaylistItem[] = items.map((it) => ({
+            id: it.video.platform_video_id || it.video.id,
+            placeId: it.place.id,
+            videoId: it.video.id,
+            url: it.video.video_url,
+            title: it.video.title || it.place.name,
+            author: it.video.author_name ? `@${it.video.author_name}` : '@foodspot',
+            locationName: it.place.name,
+            address: it.place.address || '',
+            lat: it.place.latitude || currentHub.lat,
+            lng: it.place.longitude || currentHub.lng,
+            gmapQuery: `${it.place.name}, ${it.place.address || ''}`,
+            category: it.place.category || 'Quán ăn',
+            icon: '🍜',
+            desc: it.place.address || 'Địa điểm ẩm thực',
+            thumbnailUrl: it.video.thumbnail_url || undefined,
+            mp4Url: it.video.mp4_url || undefined,
+            distanceKm:
+              typeof it.distance_m === 'number'
+                ? Number((it.distance_m / 1000).toFixed(1))
+                : undefined,
+            videoCount: Math.max(1, Number(it.place.video_count || 1)),
+            matchedVideoCount: it.place.matched_video_count ?? undefined,
+            isSaved: Boolean(it.video.is_saved || it.place.is_saved),
+          }))
+          const uniqueMapped = dedupeByPlaceId(mapped)
+          setPlaylist(uniqueMapped)
+          setCurrentIndex(0)
+          setCurrentVideo(uniqueMapped[0])
+          setTargetLocation({ lat: uniqueMapped[0].lat, lng: uniqueMapped[0].lng })
+
+          // Nếu tìm ra ĐÚNG 1 quán và quán đó có >= 2 video review -> tự động mở Place Review Mode
+          if (uniqueMapped.length === 1 && (uniqueMapped[0].videoCount || 1) >= 2 && uniqueMapped[0].placeId) {
+            showToast(
+              'success',
+              uniqueMapped[0].locationName,
+              `Đang mở toàn bộ ${uniqueMapped[0].videoCount} video review của quán này`,
+            )
+            await openPlaceReviewMode(uniqueMapped[0], keyword)
+          } else {
+            showToast(
+              'success',
+              `Tìm thấy ${uniqueMapped.length} địa điểm`,
+              `Các quán khớp từ khóa "${keyword}"`,
+            )
+          }
+        } else {
+          setPlaylist([])
+          setCurrentIndex(0)
+          setCurrentVideo(null)
+          showToast(
+            'info',
+            'Không tìm thấy quán phù hợp',
+            `Không có quán nào khớp "${keyword}"${filterMode === 'trending' ? '' : ` trong bán kính ${selectedRadius} km`}.`,
+          )
+        }
+      } catch (err) {
+        console.warn('Lỗi tìm kiếm từ khóa:', err)
+        showToast('error', 'Lỗi tìm kiếm', 'Không thể tìm kiếm quán ăn lúc này.')
+      }
+    },
+    [
+      currentHub.lat,
+      currentHub.lng,
+      selectedRadius,
+      filterMode,
+      dedupeByPlaceId,
+      openPlaceReviewMode,
+      showToast,
+    ],
+  )
+
+  // Xử lý gửi link tìm kiếm / phân tích AI HOẶC tìm quán theo từ khóa
   const handleSearchSubmit = async (url: string) => {
-    if (!token) {
-      handleRequireLogin()
-      return
-    }
     let trimmed = url.trim()
     if (!trimmed) {
+      if (activeSearchQuery) {
+        setActiveSearchQuery('')
+        showToast('info', 'Đã xóa lọc từ khóa', 'Đang hiển thị lại danh sách quán.')
+        return
+      }
       setHasError(true)
-      showToast('error', 'Chưa nhập liên kết', 'Vui lòng dán link video TikTok hoặc YouTube Shorts.')
+      showToast('error', 'Chưa nhập nội dung', 'Vui lòng dán link TikTok hoặc gõ tên quán, món ăn.')
+      return
+    }
+
+    const looksLikeVideoUrl =
+      /^https?:\/\//i.test(trimmed) || /(tiktok\.com|youtu\.?be)/i.test(trimmed)
+
+    // 1. Từ khóa thường -> Tìm quán trong DB (không cần đăng nhập)
+    if (!looksLikeVideoUrl) {
+      setHasError(false)
+      setActiveSearchQuery(trimmed)
+      await runKeywordSearch(trimmed)
+      return
+    }
+
+    // 2. Link video -> Phân tích AI (yêu cầu đăng nhập)
+    if (!token) {
+      handleRequireLogin()
       return
     }
     if (!/^https?:\/\//i.test(trimmed) && /(tiktok\.com|youtu\.?be)/i.test(trimmed)) {
@@ -622,6 +1195,8 @@ export default function LiquidGlassExperience({ isActive = true }: LiquidGlassEx
     // Kiểm tra xem đã có trong playlist chưa
     const existingIndex = playlist.findIndex((item) => item.id === videoId || item.url === trimmed)
     if (existingIndex !== -1) {
+      placeReviewReqIdRef.current += 1
+      setPlaceReviewState(null)
       playVideoByIndex(existingIndex)
       showToast('info', 'Địa điểm đã có trên bản đồ', `Đang xem: ${playlist[existingIndex].locationName}`)
       return
@@ -692,9 +1267,15 @@ export default function LiquidGlassExperience({ isActive = true }: LiquidGlassEx
           category: finalPlace.category || 'Món ngon',
           icon: '🍜',
           desc: placeAddr,
+          videoCount: 1,
         }
 
-        setPlaylist((prev) => [newItem, ...prev])
+        placeReviewReqIdRef.current += 1
+        setPlaceReviewState(null)
+        setPlaylist((prev) => [
+          newItem,
+          ...prev.filter((p) => p.placeId !== newItem.placeId && p.id !== newItem.id),
+        ])
         setCurrentIndex(0)
         setCurrentVideo(newItem)
         setTargetLocation({ lat: newItem.lat, lng: newItem.lng })
@@ -706,95 +1287,6 @@ export default function LiquidGlassExperience({ isActive = true }: LiquidGlassEx
       // Fallback nếu AI chưa xác định được địa chỉ cụ thể
       throw new Error('AI Server chưa tìm thấy địa chỉ quán ăn rõ ràng trong video.')
     } catch (err: any) {
-      console.warn('Lỗi phân tích video thật, dùng fallback tạm thời:', err)
-
-      // Fallback vị trí gần tâm khu vực hiện tại nếu chưa chạy được AI
-      const fallbackItem: VideoPlaylistItem = {
-        id: videoId,
-        url: trimmed,
-        title: `TikTok Video #${videoId.slice(-4)}`,
-        author: '@tiktok_creator',
-        locationName: 'Địa điểm ẩm thực review',
-        address: `${currentHub.name}, Việt Nam (Chờ AI cập nhật)`,
-        lat: currentHub.lat + (Math.random() - 0.5) * 0.015,
-        lng: currentHub.lng + (Math.random() - 0.5) * 0.015,
-        gmapQuery: `${currentHub.name}, Vietnam`,
-        category: 'Khám phá ẩm thực',
-        icon: '🍜',
-        desc: `${currentHub.name}, Việt Nam`,
-      }
-
-<<<<<<< Updated upstream
-      setPlaylist((prev) => [fallbackItem, ...prev])
-      setCurrentIndex(0)
-      setCurrentVideo(fallbackItem)
-      setTargetLocation({ lat: fallbackItem.lat, lng: fallbackItem.lng })
-      setHasError(false)
-      showToast(
-        'info',
-        'Đã thêm video vào bản đồ',
-        err?.message || 'Video đã được đưa lên bản đồ để bạn trải nghiệm.',
-      )
-=======
-      const ws = createAnalysisWebSocket(
-        token,
-        (msg: unknown) => {
-          const wsMsg = msg as AnalysisWebSocketMessage
-          if (wsMsg?.event === 'ANALYSIS_UPDATED' && wsMsg?.data) {
-            const data = wsMsg.data
-            if (data.analysis_run_id === submitRes.analysis_run_id) {
-              if (data.status === 'PROCESSING') {
-                showToast('info', 'AI đang xử lý', 'Máy chủ AI đang phân tích khung hình & OCR biển hiệu...')
-              } else if (data.status === 'COMPLETED') {
-                const rest = data.restaurant
-                if (rest) {
-                  const newItem: VideoPlaylistItem = {
-                    id: videoId,
-                    url: trimmed,
-                    title: rest.name,
-                    author: '@tiktok_creator',
-                    locationName: rest.name,
-                    lat: rest.latitude,
-                    lng: rest.longitude,
-                    gmapQuery: `${rest.name}, ${rest.address || ''}`,
-                    category: 'Quán ăn',
-                    icon: '🍜',
-                    desc: rest.address || 'Địa chỉ được nhận diện từ video review ẩm thực.',
-                    placeId: rest.id,
-                  }
-                  setFilterMode('trending')
-                  setPlaylist((prev) => [newItem, ...prev.filter((p) => p.id !== newItem.id)])
-                  setCurrentIndex(0)
-                  setCurrentVideo(newItem)
-                  setInputValue(trimmed)
-                  setTargetLocation({ lat: rest.latitude, lng: rest.longitude })
-                  showToast('success', 'Nhận diện thành công!', `Đã ghim "${rest.name}" lên bản đồ.`)
-                } else {
-                  showToast(
-                    'info',
-                    'Không tìm thấy địa điểm (UNKNOWN)',
-                    'Video không chứa tên hoặc địa chỉ quán rõ ràng.',
-                  )
-                }
-                ws.close()
-                activeWsRef.current = null
-              } else if (data.status === 'FAILED') {
-                showToast('error', 'Phân tích thất bại', data.error_message || 'AI không nhận diện được quán.')
-                ws.close()
-                activeWsRef.current = null
-              }
-            }
-          }
-        },
-        (err) => {
-          console.warn('WS error:', err)
-        },
-        () => {
-          activeWsRef.current = null
-        },
-      )
-      activeWsRef.current = ws
-    } catch (err: unknown) {
       const msg = (err as Error)?.message || 'Không thể kết nối máy chủ.'
       if (/401|xác thực|unauthorized/i.test(msg)) {
         logout()
@@ -807,7 +1299,6 @@ export default function LiquidGlassExperience({ isActive = true }: LiquidGlassEx
         return
       }
       showToast('error', 'Lỗi gửi phân tích', msg)
->>>>>>> Stashed changes
     }
   }
 
@@ -831,7 +1322,58 @@ export default function LiquidGlassExperience({ isActive = true }: LiquidGlassEx
     }
   }
 
-  // Bắt phím tắt toàn cục: ArrowUp, ArrowDown, Escape
+  // Lấy GPS hiện tại làm điểm xuất phát cho chế độ Chỉ đường (kèm Reverse Geocode tên đường thật)
+  const handleUseMyLocationForRoute = useCallback(() => {
+    if (!navigator.geolocation) {
+      showToast('error', 'Không hỗ trợ GPS', 'Trình duyệt không hỗ trợ định vị GPS.')
+      return
+    }
+    setIsLocatingOrigin(true)
+    setIsPickingOriginOnMap(false)
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setIsLocatingOrigin(false)
+        const lat = pos.coords.latitude
+        const lng = pos.coords.longitude
+        setCustomOrigin({
+          lat,
+          lng,
+          name: 'Vị trí của tôi',
+        })
+        resolveOriginAddressName(lat, lng, 'Vị trí của tôi')
+        showToast('success', 'Đã lấy vị trí GPS', 'Đang tính lại tuyến đường từ vị trí của bạn.')
+      },
+      () => {
+        setIsLocatingOrigin(false)
+        showToast('info', 'Không thể lấy GPS', 'Bạn có thể nhập địa chỉ hoặc chọn trực tiếp trên bản đồ.')
+      },
+      { timeout: 8000 },
+    )
+  }, [showToast, resolveOriginAddressName])
+
+  // Người dùng kéo ghim tâm hồng hoặc click lên bản đồ để dời tâm quét bán kính
+  const handleMoveScanCenter = useCallback(
+    (lat: number, lng: number) => {
+      placeReviewReqIdRef.current += 1
+      setPlaceReviewState(null)
+      setCurrentHub({
+        id: 'custom-pin',
+        name: 'Điểm đã chọn',
+        lat,
+        lng,
+        city: 'Tùy chọn',
+        icon: '📌',
+      })
+      showToast(
+        'info',
+        'Đã đổi tâm quét',
+        `Đang quét quán trong bán kính ${selectedRadius} km quanh điểm bạn chọn.`,
+      )
+    },
+    [selectedRadius, showToast],
+  )
+
+  // Bắt phím tắt toàn cục: ArrowUp/PageUp, ArrowDown/PageDown, Escape
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (document.activeElement?.tagName === 'INPUT') {
@@ -841,20 +1383,24 @@ export default function LiquidGlassExperience({ isActive = true }: LiquidGlassEx
         return
       }
 
-      if (e.key === 'ArrowUp') {
+      if (e.key === 'ArrowUp' || e.key === 'PageUp') {
         e.preventDefault()
-        playVideoByIndex(currentIndex - 1)
-      } else if (e.key === 'ArrowDown') {
+        stepVideo(-1)
+      } else if (e.key === 'ArrowDown' || e.key === 'PageDown') {
         e.preventDefault()
-        playVideoByIndex(currentIndex + 1)
+        stepVideo(1)
       } else if (e.key === 'Escape') {
-        setDrawerMode(null)
+        if (drawerMode) {
+          setDrawerMode(null)
+        } else if (placeReviewState) {
+          exitPlaceReviewMode()
+        }
       }
     }
 
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [currentIndex, playVideoByIndex])
+  }, [stepVideo, drawerMode, placeReviewState, exitPlaceReviewMode])
 
   return (
     <div className="liquid-experience-root">
@@ -863,10 +1409,17 @@ export default function LiquidGlassExperience({ isActive = true }: LiquidGlassEx
         center={[currentHub.lat, currentHub.lng]}
         tileStyle={tileStyle}
         targetLocation={targetLocation}
-        locationName={currentVideo?.locationName}
-        selectedItem={currentVideo}
+        locationName={displayedVideo?.locationName}
+        selectedItem={displayedVideo}
         playlist={activePlaylist}
-        onSelectPlaylistItem={(idx) => playVideoByIndex(idx)}
+        onSelectPlaylistItem={handleSelectMapPin}
+        onOpenPlaceReviews={(item) => openPlaceReviewMode(item)}
+        isPlaceReviewMode={isPlaceReviewMode}
+        placeReviewIndex={placeReviewState?.currentIndex ?? 0}
+        placeReviewTotal={placeReviewState?.videos.length ?? 0}
+        isAuthenticated={isAuthenticated}
+        isCurrentSaved={isCurrentPlaceSaved}
+        onToggleSaveCurrent={handleToggleSavePlace}
         radiusCircle={radiusCircle}
         fromCloudTransition={Boolean(
           (location.state as { fromCloudTransition?: boolean } | null)?.fromCloudTransition,
@@ -876,27 +1429,36 @@ export default function LiquidGlassExperience({ isActive = true }: LiquidGlassEx
         }
         routeData={isRoutingActive ? routeData : null}
         routeOrigin={isRoutingActive ? routeOrigin : null}
+        isPickingOrigin={isRoutingActive && isPickingOriginOnMap}
         onSelectOrigin={handleSelectOrigin}
+        onMoveScanCenter={filterMode === 'nearby' ? handleMoveScanCenter : undefined}
       />
 
       {/* Thẻ Lộ trình & Đo thời gian OSRM (Hiển thị khi bật chỉ đường) */}
-      {isRoutingActive && currentVideo && (
+      {isRoutingActive && displayedVideo && (
         <LiquidRouteCard
           routeData={routeData}
           isLoading={isRouteLoading}
           error={routeError}
           origin={routeOrigin}
           destination={{
-            lat: currentVideo.lat,
-            lng: currentVideo.lng,
-            name: currentVideo.locationName || currentVideo.title,
+            lat: displayedVideo.lat,
+            lng: displayedVideo.lng,
+            name: displayedVideo.locationName || displayedVideo.title,
           }}
+          searchBias={{ lat: currentHub.lat, lng: currentHub.lng }}
           vehicle={routeVehicle}
           onChangeVehicle={(v) => setRouteVehicle(v)}
           landmarks={currentLandmarks}
           onSelectLandmark={handleSelectLandmark}
+          onSelectOrigin={handleSelectOrigin}
+          onUseMyLocation={handleUseMyLocationForRoute}
+          isLocatingOrigin={isLocatingOrigin}
+          isPickingOnMap={isPickingOriginOnMap}
+          onTogglePickOnMap={() => setIsPickingOriginOnMap((p) => !p)}
           onResetHubOrigin={handleResetHubOrigin}
           onClose={handleCloseRouting}
+          isAuthenticated={isAuthenticated}
         />
       )}
 
@@ -906,84 +1468,117 @@ export default function LiquidGlassExperience({ isActive = true }: LiquidGlassEx
         onToggleTileStyle={handleToggleTileStyle}
       />
 
-<<<<<<< Updated upstream
-      {/* Left Dock */}
-      <LeftFloatingDock
-        onOpenDrawer={(mode) => setDrawerMode(mode)}
-        savedCount={savedSpots.length}
-      />
-
-      {/* Slide-in Drawer */}
-      <LiquidDrawer
-        mode={drawerMode}
-        playlist={activePlaylist}
-        savedSpots={savedSpots}
-        onClose={() => setDrawerMode(null)}
-        onSelectPlaylistItem={(idx) => playVideoByIndex(idx)}
-        onSelectSavedSpot={handleSelectSavedSpot}
-        onSelectSavedPlace={handleSelectSavedPlace}
-        onUnsaveSpot={handleUnsaveSpot}
-      />
-=======
       {/* Left Dock (Chỉ hiện khi đã đăng nhập) */}
-      {token && <LeftFloatingDock onOpenDrawer={(mode) => setDrawerMode(mode)} />}
+      {token && (
+        <LeftFloatingDock
+          onOpenDrawer={(mode) => setDrawerMode(mode)}
+          savedCount={savedSpots.length + savedPlaces.length}
+        />
+      )}
 
       {/* Slide-in Drawer */}
       {token && (
         <LiquidDrawer
           mode={drawerMode}
           playlist={activePlaylist}
+          savedSpots={savedSpots}
+          savedPlaces={savedPlaces}
           onClose={() => setDrawerMode(null)}
-          onSelectPlaylistItem={(idx) => playVideoByIndex(idx)}
-          onSelectLocation={(lat, lng, name) => {
-            setTargetLocation({ lat, lng })
-            if (name) showToast('info', 'Bay tới quán', name)
+          onSelectPlaylistItem={(idx) => handleSelectMapPin(idx)}
+          onSelectSavedSpot={handleSelectSavedSpot}
+          onSelectSavedPlace={handleSelectSavedPlace}
+          onUnsaveSpot={handleUnsaveSpot}
+          onUnsavePlace={handleUnsavePlace}
+          onSelectHistoryPlace={(hist) => {
+            placeReviewReqIdRef.current += 1
+            setPlaceReviewState(null)
+            const vid = extractTikTokVideoId(hist.url) || hist.placeId
+            const item: VideoPlaylistItem = {
+              id: vid,
+              placeId: hist.placeId,
+              url: hist.url,
+              title: hist.name,
+              author: '@foodspot',
+              locationName: hist.name,
+              address: hist.address,
+              lat: hist.lat,
+              lng: hist.lng,
+              category: 'Quán ăn',
+              icon: '🍜',
+              desc: hist.address || 'Địa điểm từ lịch sử tìm kiếm',
+              gmapQuery: `${hist.name}, ${hist.address}`,
+            }
+            setFilterMode('trending')
+            setPlaylist((prev) => [item, ...prev.filter((p) => p.id !== item.id)])
+            setCurrentIndex(0)
+            setCurrentVideo(item)
+            setTargetLocation({ lat: hist.lat, lng: hist.lng })
+            showToast('info', 'Bay tới quán', hist.name)
           }}
         />
       )}
->>>>>>> Stashed changes
 
-      {/* Controls Area (Bottom-Left) */}
-      <ControlsArea
-        inputValue={inputValue}
-        onInputChange={(val) => {
-          setInputValue(val)
-          if (hasError) setHasError(false)
-        }}
-        onSubmit={handleSearchSubmit}
-        hasError={hasError}
-        filterMode={filterMode}
-        onFilterModeChange={handleFilterModeChange}
-        selectedRadius={selectedRadius}
-        onRadiusChange={handleRadiusChange}
-        currentHub={currentHub}
-        onSelectHub={handleSelectHub}
-        onUseCurrentLocation={handleUseCurrentLocation}
-        isLocating={isLocating}
-        matchedCount={activePlaylist.length}
-        isAuthenticated={Boolean(token)}
-        onRequireLogin={handleRequireLogin}
-      />
+      {/* Controls Area (Bottom-Left) — Tạm ẩn khi đang mở Panel Chỉ đường để không bị đè lên nhau */}
+      {!isRoutingActive && (
+        <ControlsArea
+          inputValue={inputValue}
+          onInputChange={(val) => {
+            setInputValue(val)
+            if (hasError) setHasError(false)
+          }}
+          onSubmit={handleSearchSubmit}
+          hasError={hasError}
+          filterMode={filterMode}
+          onFilterModeChange={handleFilterModeChange}
+          selectedRadius={selectedRadius}
+          onRadiusChange={handleRadiusChange}
+          currentHub={currentHub}
+          onSelectHub={handleSelectHub}
+          onUseCurrentLocation={handleUseCurrentLocation}
+          isLocating={isLocating}
+          matchedCount={activePlaylist.length}
+          isAuthenticated={Boolean(token)}
+          onRequireLogin={handleRequireLogin}
+          activeSearchQuery={activeSearchQuery}
+          onClearSearch={() => {
+            placeReviewReqIdRef.current += 1
+            setPlaceReviewState(null)
+            setActiveSearchQuery('')
+            setInputValue('')
+          }}
+        />
+      )}
 
       {/* Video Display Area (Right Side 9:16 Frame) */}
       <LiquidVideoPlayer
-        currentVideo={currentVideo}
+        currentVideo={displayedVideo}
         isActive={isActive}
         engine={engine}
         onToggleEngine={handleToggleEngine}
         onRefresh={() => {
-          if (currentVideo) {
-            showToast('info', 'Tải lại', `Đang tải lại video: ${currentVideo.title}`)
+          if (displayedVideo) {
+            showToast('info', 'Tải lại', `Đang tải lại video: ${displayedVideo.title}`)
           }
         }}
-        onPrevVideo={() => playVideoByIndex(currentIndex - 1)}
-        onNextVideo={() => playVideoByIndex(currentIndex + 1)}
-        playlist={activePlaylist}
-        currentIndex={currentIndex}
+        onPrevVideo={() => stepVideo(-1)}
+        onNextVideo={() => stepVideo(1)}
+        playlist={displayedPlaylist}
+        currentIndex={displayedIndex}
+        viewMode={isPlaceReviewMode ? 'place-review' : 'explore'}
+        placeReviewName={placeReviewState?.placeName}
+        placeReviewLoading={placeReviewState?.isLoading}
+        onExitPlaceReview={exitPlaceReviewMode}
+        onOpenPlaceReviews={
+          !isPlaceReviewMode && displayedVideo && (displayedVideo.videoCount || 1) >= 2
+            ? () => openPlaceReviewMode(displayedVideo)
+            : undefined
+        }
         isRoutingActive={isRoutingActive}
         onToggleRouting={handleToggleRouting}
         isSaved={isCurrentVideoSaved}
-        onToggleSave={handleToggleSaveCurrent}
+        onToggleSave={handleToggleSaveVideo}
+        isAuthenticated={isAuthenticated}
+        isDrawerOpen={drawerMode !== null}
       />
 
       {/* Toast Notification */}

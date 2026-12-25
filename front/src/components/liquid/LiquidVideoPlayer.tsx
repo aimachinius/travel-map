@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import type { ChromaticPalette, EngineType, VideoPlaylistItem } from './types'
+import type { ChromaticPalette, EngineType, MapViewMode, VideoPlaylistItem } from './types'
 import { PRESET_PALETTES, generatePaletteFromId } from './mockData'
 
 interface LiquidVideoPlayerProps {
@@ -13,10 +13,17 @@ interface LiquidVideoPlayerProps {
   onNextVideo: () => void
   playlist?: VideoPlaylistItem[]
   currentIndex?: number
+  viewMode?: MapViewMode
+  placeReviewName?: string
+  placeReviewLoading?: boolean
+  onExitPlaceReview?: () => void
+  onOpenPlaceReviews?: () => void
   isRoutingActive?: boolean
   onToggleRouting?: () => void
   isSaved?: boolean
   onToggleSave?: () => void
+  isAuthenticated?: boolean
+  isDrawerOpen?: boolean
 }
 
 // Bộ nhớ đệm thumbnail oEmbed để tránh lặp lại request mạng
@@ -32,10 +39,17 @@ export default function LiquidVideoPlayer({
   onNextVideo,
   playlist = [],
   currentIndex = 0,
+  viewMode = 'explore',
+  placeReviewName,
+  placeReviewLoading = false,
+  onExitPlaceReview,
+  onOpenPlaceReviews,
   isRoutingActive = false,
   onToggleRouting,
   isSaved = false,
   onToggleSave,
+  isAuthenticated = false,
+  isDrawerOpen = false,
 }: LiquidVideoPlayerProps) {
   const [isLoading, setIsLoading] = useState<boolean>(true)
   const [isPlaying, setIsPlaying] = useState<boolean>(true)
@@ -54,30 +68,35 @@ export default function LiquidVideoPlayer({
   }, [isMuted])
 
   const canvasRef = useRef<HTMLCanvasElement>(null)
+  const nativeVideoRef = useRef<HTMLVideoElement | null>(null)
   const iframeRefs = useRef<Record<string, HTMLIFrameElement | null>>({})
   const userWatchedTimesRef = useRef<Record<string, number>>({})
+  const [failedMp4Ids, setFailedMp4Ids] = useState<Record<string, boolean>>({})
 
   // Điều phối tải trước so le (Staggered Preload):
   // Khi videoId thay đổi: canPreloadNext tự động là false ngay trong render cycle (tránh cascading render).
   // Sau 250ms (khi main thread rảnh): activePreloadId được cập nhật -> canPreloadNext = true -> tải ngầm video kế tiếp.
-  const [activePreloadId, setActivePreloadId] = useState<string | null>(null)
+  const [slideDir, setSlideDir] = useState<'up' | 'down'>('up')
+  const [reloadNonce, setReloadNonce] = useState<number>(0)
+  const prevIndexRef = useRef<number>(currentIndex)
 
   const videoId = currentVideo?.id || ''
-  const canPreloadNext = Boolean(videoId && activePreloadId === videoId)
+  const useNativeMp4 = Boolean(
+    isActive && currentVideo?.mp4Url && !failedMp4Ids[currentVideo.id],
+  )
+
+  useEffect(() => {
+    if (prevIndexRef.current !== currentIndex) {
+      setSlideDir(currentIndex > prevIndexRef.current ? 'up' : 'down')
+      prevIndexRef.current = currentIndex
+    }
+  }, [currentIndex])
 
   const playerState: 'empty' | 'loading' | 'video' = !currentVideo
     ? 'empty'
     : isLoading
       ? 'loading'
       : 'video'
-
-  // Kích hoạt hẹn giờ tải so le 250ms mỗi khi chuyển sang video mới
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      setActivePreloadId(videoId)
-    }, 250)
-    return () => clearTimeout(timer)
-  }, [videoId])
 
   // =========================================================================
   // CỬA SỔ TRƯỢT 3 PHẦN TỬ SO LE (STAGGERED SLIDING WINDOW TRI-BUFFER)
@@ -86,6 +105,7 @@ export default function LiquidVideoPlayer({
   // - [Next] (sau 250ms): Tải ngầm và ĐÓNG BĂNG tại 00:00 (không chạy trước).
   // - Các video xa hơn: Hoàn toàn không mount -> RAM luôn ổn định dưới 150MB.
   // =========================================================================
+  // Luôn chỉ nạp 1 iframe sạch duy nhất cho video đang xem -> tự phát 100%, không bao giờ bị TikTok khóa pause như iframe preload ẩn
   const slidingWindow = useMemo(() => {
     if (!playlist || playlist.length === 0) {
       return currentVideo ? [{ item: currentVideo, role: 'current' as const }] : []
@@ -100,28 +120,8 @@ export default function LiquidVideoPlayer({
       return currentVideo ? [{ item: currentVideo, role: 'current' as const }] : []
     }
 
-    const currentItem = playlist[curIdx]
-    const list: { item: VideoPlaylistItem; role: 'current' | 'next' | 'prev' }[] = [
-      { item: currentItem, role: 'current' },
-    ]
-
-    // Preload video tiếp theo (Next) sau nhịp nghỉ so le 250ms
-    if (len > 1 && canPreloadNext) {
-      const nextIdx = (curIdx + 1) % len
-      list.push({ item: playlist[nextIdx], role: 'next' })
-    }
-
-    // Giữ video trước đó (Prev) trong bộ đệm để lướt ngược lại tức thì
-    if (len > 2) {
-      const prevIdx = (curIdx - 1 + len) % len
-      const nextIdx = (curIdx + 1) % len
-      if (prevIdx !== nextIdx) {
-        list.push({ item: playlist[prevIdx], role: 'prev' })
-      }
-    }
-
-    return list
-  }, [playlist, currentIndex, videoId, currentVideo, canPreloadNext])
+    return [{ item: playlist[curIdx], role: 'current' as const }]
+  }, [playlist, currentIndex, videoId, currentVideo])
 
   // Gửi lệnh điều khiển postMessage tới từng frame TikTok (changeVolume chuẩn API TikTok 0-100)
   const sendPlayerCommand = useCallback(
@@ -210,7 +210,16 @@ export default function LiquidVideoPlayer({
     if (!videoId) return
     setIsMuted((prev) => {
       const next = !prev
-      if (!next) {
+      if (useNativeMp4 && nativeVideoRef.current) {
+        const vid = nativeVideoRef.current
+        vid.muted = next
+        if (!next) {
+          vid.volume = 0.75
+          if (vid.paused) {
+            vid.play().catch(() => {})
+          }
+        }
+      } else if (!next) {
         sendPlayerCommand(videoId, 'unMute')
         sendPlayerCommand(videoId, 'changeVolume', 75)
         volumeSetVideosRef.current.add(videoId)
@@ -219,7 +228,41 @@ export default function LiquidVideoPlayer({
       }
       return next
     })
-  }, [videoId, sendPlayerCommand])
+  }, [videoId, useNativeMp4, sendPlayerCommand])
+
+  // Tự động phát thẻ <video> HTML5 gốc khi có mp4Url (tự xử lý chính sách Autoplay của Chrome)
+  useEffect(() => {
+    if (!useNativeMp4 || !isActive) return
+    const vid = nativeVideoRef.current
+    if (!vid) return
+
+    vid.volume = 0.75
+    vid.muted = isMutedRef.current
+    const playPromise = vid.play()
+    if (playPromise && typeof playPromise.catch === 'function') {
+      playPromise
+        .then(() => {
+          setIsLoading(false)
+          setIsPlaying(true)
+          isPlayingRef.current = true
+        })
+        .catch(() => {
+          // Chrome chặn autoplay có tiếng khi chưa có tương tác -> tự lùi về muted để video vẫn chạy 100%
+          if (!vid) return
+          vid.muted = true
+          setIsMuted(true)
+          isMutedRef.current = true
+          vid
+            .play()
+            .then(() => {
+              setIsLoading(false)
+              setIsPlaying(true)
+              isPlayingRef.current = true
+            })
+            .catch(() => {})
+        })
+    }
+  }, [useNativeMp4, isActive, videoId, currentVideo?.mp4Url, reloadNonce])
 
   // Lắng nghe khi isActive thay đổi:
   // - Bước vào Bản đồ Review (isActive = true): Tự động bật tiếng (Unmute) và set volume 75
@@ -240,45 +283,46 @@ export default function LiquidVideoPlayer({
     prevIsActiveRef.current = isActive
   }, [isActive, videoId, sendPlayerCommand])
 
-  // Điều phối âm thanh và trạng thái phát:
-  // - Khi isActive = false (về Trang chủ): Dừng và ngắt âm toàn bộ các iframe
-  // - Khi isActive = true: Phát video hiện tại (giữ mute theo isMuted), đóng băng video phụ
+  // Điều phối âm thanh và trạng thái phát CHỈ khi đổi video hoặc chuyển trang (không bị chạy lại khi preload video kế tiếp)
   useEffect(() => {
     if (!isActive) {
-      slidingWindow.forEach(({ item }) => {
-        sendPlayerCommand(item.id, 'pause')
-        sendPlayerCommand(item.id, 'mute')
+      Object.keys(iframeRefs.current).forEach((id) => {
+        sendPlayerCommand(id, 'pause')
+        sendPlayerCommand(id, 'mute')
       })
       isPlayingRef.current = false
-    } else if (videoId) {
-      slidingWindow.forEach(({ item, role }) => {
-        if (role === 'current') {
-          sendPlayerCommand(item.id, 'play')
-          if (!isMutedRef.current) {
-            sendPlayerCommand(item.id, 'unMute')
-            if (!volumeSetVideosRef.current.has(item.id)) {
-              sendPlayerCommand(item.id, 'changeVolume', 75)
-              volumeSetVideosRef.current.add(item.id)
-            }
-          } else {
-            sendPlayerCommand(item.id, 'mute')
-          }
-          const savedTime = userWatchedTimesRef.current[item.id]
-          if (savedTime && savedTime > 1) {
-            sendPlayerCommand(item.id, 'seekTo', savedTime)
-          } else {
-            sendPlayerCommand(item.id, 'seekTo', 0)
-          }
-        } else {
-          // Video khác trong buffer ngầm: Đóng băng chặt chẽ tại 00:00
-          sendPlayerCommand(item.id, 'pause')
-          sendPlayerCommand(item.id, 'mute')
-          sendPlayerCommand(item.id, 'seekTo', 0)
-        }
-      })
-      isPlayingRef.current = true
+      return
     }
-  }, [isActive, videoId, slidingWindow, sendPlayerCommand])
+
+    if (!videoId) return
+
+    // Dừng mọi iframe khác không phải video hiện tại
+    Object.keys(iframeRefs.current).forEach((id) => {
+      if (id !== videoId) {
+        sendPlayerCommand(id, 'pause')
+        sendPlayerCommand(id, 'mute')
+      }
+    })
+
+    // Phát video hiện tại (gửi ngay + retry nhẹ 180ms đề phòng iframe vừa sẵn sàng)
+    const startCurrent = () => {
+      sendPlayerCommand(videoId, 'play')
+      if (!isMutedRef.current) {
+        sendPlayerCommand(videoId, 'unMute')
+        if (!volumeSetVideosRef.current.has(videoId)) {
+          sendPlayerCommand(videoId, 'changeVolume', 75)
+          volumeSetVideosRef.current.add(videoId)
+        }
+      } else {
+        sendPlayerCommand(videoId, 'mute')
+      }
+    }
+
+    startCurrent()
+    const retryTimer = setTimeout(startCurrent, 180)
+    isPlayingRef.current = true
+    return () => clearTimeout(retryTimer)
+  }, [isActive, videoId, sendPlayerCommand])
 
   // =========================================================================
   // XỬ LÝ CỬ CHỈ LƯỚT VÀ CUỘN (LƯỚT TỚI ĐÂU - CHẠY TỚI ĐÓ)
@@ -365,7 +409,18 @@ export default function LiquidVideoPlayer({
       }
     } else if (!hasMoved.current && elapsed < 400) {
       // Cú Click / Tap ngắn vào video: Toggle Play / Pause chuẩn phong cách TikTok
-      if (videoId) {
+      if (useNativeMp4 && nativeVideoRef.current) {
+        const vid = nativeVideoRef.current
+        if (!vid.paused) {
+          vid.pause()
+          setIsPlaying(false)
+          isPlayingRef.current = false
+        } else {
+          vid.play().catch(() => {})
+          setIsPlaying(true)
+          isPlayingRef.current = true
+        }
+      } else if (videoId) {
         if (isPlayingRef.current) {
           sendPlayerCommand(videoId, 'pause')
           setIsPlaying(false)
@@ -474,8 +529,60 @@ export default function LiquidVideoPlayer({
 
   const tiktokUrl = currentVideo?.url || '#'
 
+  const totalItems = playlist.length
+  const safeIdx = totalItems > 0 ? Math.min(Math.max(0, currentIndex), totalItems - 1) : 0
+
   return (
     <section className="video-display-area" aria-label="Khung hiển thị Video TikTok">
+      {/* Thanh trạng thái nằm NGOÀI khung phát video (không đè lên nội dung TikTok) */}
+      {isActive && (totalItems > 0 || viewMode === 'place-review') && (
+        <div
+          className={`video-mode-topbar ${viewMode === 'place-review' ? 'is-place-review' : 'is-explore'}`}
+          role="status"
+          aria-live="polite"
+        >
+          {viewMode === 'place-review' ? (
+            <>
+              <button
+                type="button"
+                className="video-mode-back-btn"
+                onClick={onExitPlaceReview}
+                title="Quay lại danh sách khám phá trước đó"
+              >
+                <span>← Quay lại</span>
+              </button>
+              <span
+                className="video-mode-place-title"
+                title={placeReviewName || currentVideo?.locationName || ''}
+              >
+                {placeReviewName || currentVideo?.locationName || 'Review quán'}
+              </span>
+              <span className="video-mode-counter">
+                {placeReviewLoading ? 'Đang tải...' : `Video ${safeIdx + 1}/${Math.max(1, totalItems)}`}
+              </span>
+            </>
+          ) : (
+            <>
+              <span className="video-mode-counter is-explore">
+                Quán {safeIdx + 1}/{totalItems}
+              </span>
+              {onOpenPlaceReviews && currentVideo && (currentVideo.videoCount || 1) >= 2 ? (
+                <button
+                  type="button"
+                  className="video-mode-more-reviews-btn"
+                  onClick={onOpenPlaceReviews}
+                  title="Xem toàn bộ video review của quán này"
+                >
+                  🎬 {currentVideo.videoCount} video ›
+                </button>
+              ) : (
+                <span className="video-mode-hint">↑↓ Quán khác</span>
+              )}
+            </>
+          )}
+        </div>
+      )}
+
       {/* Khung viền Liquid Glass Bezel */}
       <div
         className={`liquid-glass-bezel ${playerState === 'empty' ? 'is-empty' : 'is-playing'}`}
@@ -516,17 +623,22 @@ export default function LiquidVideoPlayer({
           {/* State 1: Empty (Kính trong suốt nhìn xuống map) */}
           <div className={`screen-state empty-state ${playerState === 'empty' ? 'active' : ''}`} />
 
-          {/* State 2: Loading Shimmer */}
-          <div className={`screen-state loading-state ${playerState === 'loading' ? 'active' : ''}`}>
+          {/* State 2: Loading Shimmer (chỉ phủ khi không có ảnh bìa và chưa nạp xong) */}
+          <div
+            className={`screen-state loading-state ${
+              playerState === 'loading' && !useNativeMp4 && !currentVideo?.thumbnailUrl ? 'active' : ''
+            }`}
+            style={{ zIndex: 10 }}
+          >
             <div className="liquid-spinner">
               <div className="spinner-ring ring-outer" />
               <div className="spinner-ring ring-inner" />
             </div>
-            <p className="loading-label">Đang nạp video TikTok...</p>
+            <p className="loading-label">Đang nạp video...</p>
           </div>
 
-          {/* State 3: Active Video & Staggered Sliding Tri-Buffer */}
-          <div className={`screen-state video-state ${playerState === 'video' ? 'active' : ''}`}>
+          {/* State 3: Active Video (luôn hiển thị display:flex khi có video để <video>/<iframe> nạp & tự phát ngay) */}
+          <div className={`screen-state video-state ${currentVideo ? 'active' : ''}`}>
             {/* Lớp Instant Poster Shell: Ngay khi lướt sang (0ms), poster sắc nét hiện diện ngay */}
             {currentPoster && (
               <div
@@ -554,12 +666,101 @@ export default function LiquidVideoPlayer({
               - Sau 250ms: Bắt đầu tải ngầm Video Next và ĐÓNG BĂNG tại 00:00 (không chạy trước).
               - Mặc định khởi tạo ở chế độ TẮT TIẾNG (Muted), chỉ bật tiếng khi người dùng chủ động chọn.
             */}
-            {isActive &&
+            {/* Ưu tiên 1: Thẻ <video> HTML5 gốc phát thẳng luồng .mp4 -> 100% tự phát, không bị tường chặn TikTok */}
+            {useNativeMp4 && currentVideo?.mp4Url && (
+              <>
+                <video
+                  key={`mp4-${currentVideo.id}-${reloadNonce}`}
+                  ref={nativeVideoRef}
+                  src={currentVideo.mp4Url}
+                  poster={currentVideo.thumbnailUrl}
+                  autoPlay
+                  loop
+                  playsInline
+                  muted={isMuted}
+                  preload="auto"
+                  onCanPlay={() => setIsLoading(false)}
+                  onPlaying={() => {
+                    setIsLoading(false)
+                    setIsPlaying(true)
+                    isPlayingRef.current = true
+                  }}
+                  onPause={() => {
+                    setIsPlaying(false)
+                    isPlayingRef.current = false
+                  }}
+                  onError={() => {
+                    // Fallback an toàn về iframe TikTok nếu luồng .mp4 lỗi mạng hoặc hết hạn
+                    setFailedMp4Ids((prev) => ({ ...prev, [currentVideo.id]: true }))
+                  }}
+                  className={`tiktok-native-video tiktok-poster-slide ${slideDir === 'up' ? 'slide-from-bottom' : 'slide-from-top'}`}
+                />
+                {/* Nhãn thông tin quán + tác giả gọn nhẹ ở mép dưới video HTML5 */}
+                <div className="native-video-bottom-meta" aria-hidden="true">
+                  <div className="native-video-author">{currentVideo.author || '@foodspot'}</div>
+                  <div className="native-video-caption">{currentVideo.locationName || currentVideo.title}</div>
+                </div>
+              </>
+            )}
+
+            {/* Ưu tiên 2 (Fallback): Ảnh bìa + Iframe TikTok khi video không có mp4Url hoặc mp4 lỗi */}
+            {!useNativeMp4 && isActive && currentVideo?.thumbnailUrl && (
+              <img
+                key={`poster-${currentVideo.id}`}
+                src={currentVideo.thumbnailUrl}
+                alt={currentVideo.locationName || currentVideo.title}
+                referrerPolicy="no-referrer"
+                onError={(e) => {
+                  ;(e.currentTarget as HTMLImageElement).style.display = 'none'
+                }}
+                className={`tiktok-poster-slide ${slideDir === 'up' ? 'slide-from-bottom' : 'slide-from-top'}`}
+                style={{
+                  position: 'absolute',
+                  inset: 0,
+                  width: '100%',
+                  height: '100%',
+                  objectFit: 'cover',
+                  zIndex: 1,
+                  pointerEvents: 'none',
+                }}
+              />
+            )}
+
+            {!useNativeMp4 &&
+              isActive &&
               slidingWindow.map(({ item, role }) => {
                 const isCurrent = role === 'current'
+                const hasValidTikTokId = /^\d{8,}$/.test(item.id)
+                if (!hasValidTikTokId) {
+                  return (
+                    <div
+                      key={`no-vid-${item.id}`}
+                      style={{
+                        position: 'absolute',
+                        inset: 0,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        padding: '24px',
+                        textAlign: 'center',
+                        color: '#e2e8f0',
+                        background: '#111914',
+                        zIndex: 2,
+                      }}
+                    >
+                      <strong style={{ fontSize: '15px', marginBottom: '6px' }}>
+                        {item.locationName || 'Địa điểm ẩm thực'}
+                      </strong>
+                      <span style={{ fontSize: '12.5px', color: '#94a3b8' }}>
+                        Video review hiện không khả dụng. Lướt lên hoặc xuống để xem quán khác.
+                      </span>
+                    </div>
+                  )
+                }
                 return (
                   <iframe
-                    key={item.id}
+                    key={`${item.id}-${isCurrent ? reloadNonce : 0}`}
                     ref={(el) => {
                       if (el) {
                         iframeRefs.current[item.id] = el
@@ -567,7 +768,7 @@ export default function LiquidVideoPlayer({
                         delete iframeRefs.current[item.id]
                       }
                     }}
-                    src={`https://www.tiktok.com/player/v1/${item.id}?embed_from=webapp_share&music_info=0&description=0&autoplay=1&muted=${isCurrent && !isMuted ? 0 : 1}&rel=0&loop=1`}
+                    src={`https://www.tiktok.com/player/v1/${item.id}?embed_from=webapp_share&music_info=0&description=0&autoplay=1&muted=1&rel=0&loop=1`}
                     title={isCurrent ? currentVideo?.title || 'TikTok Video Player' : `Buffered Video ${item.id}`}
                     allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
                     sandbox="allow-scripts allow-same-origin allow-forms"
@@ -598,8 +799,7 @@ export default function LiquidVideoPlayer({
                           sendPlayerCommand(item.id, 'seekTo', 0)
                         }
                       } else {
-                        // Video Next hoặc Prev nạp ngầm trong buffer:
-                        // ĐÓNG BĂNG NGAY LẬP TỨC TẠI 00:00 (Tạm dừng, tắt tiếng, tua về 0)
+                        // Video Next nạp ngầm trong dual-buffer: ĐÓNG BĂNG tại 00:00
                         sendPlayerCommand(item.id, 'pause')
                         sendPlayerCommand(item.id, 'mute')
                         sendPlayerCommand(item.id, 'seekTo', 0)
@@ -613,9 +813,14 @@ export default function LiquidVideoPlayer({
                       height: '100%',
                       border: 'none',
                       opacity: isCurrent ? 1 : 0,
+                      transform: isCurrent
+                        ? 'translateY(0)'
+                        : slideDir === 'up'
+                          ? 'translateY(100%)'
+                          : 'translateY(-100%)',
                       pointerEvents: isCurrent ? 'auto' : 'none',
-                      zIndex: isCurrent ? 2 : 1,
-                      transition: 'opacity 0.2s cubic-bezier(0.2, 0.8, 0.2, 1)',
+                      zIndex: isCurrent ? 2 : 0,
+                      transition: 'transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s ease',
                     }}
                   />
                 )
@@ -709,6 +914,7 @@ export default function LiquidVideoPlayer({
 
       {/* Right Action Dock (Gắn trực tiếp document.body qua createPortal để chạm sát tường phải 100%, đối xứng với cụm 3 nút trái) */}
       {isActive &&
+        !isDrawerOpen &&
         typeof document !== 'undefined' &&
         createPortal(
           <div className="frame-floating-controls" aria-label="Cụm phím tác vụ phải">
@@ -758,6 +964,15 @@ export default function LiquidVideoPlayer({
               className="frame-action-btn liquid-glass"
               onClick={() => {
                 setIsLoading(true)
+                if (videoId) {
+                  setFailedMp4Ids((prev) => {
+                    if (!prev[videoId]) return prev
+                    const next = { ...prev }
+                    delete next[videoId]
+                    return next
+                  })
+                }
+                setReloadNonce((n) => n + 1)
                 onRefresh()
               }}
               aria-label="Tải lại"
@@ -806,58 +1021,32 @@ export default function LiquidVideoPlayer({
               </span>
             </button>
 
-<<<<<<< Updated upstream
-            {/* Nút 1 Chạm: Lưu / Bỏ lưu Bộ Sưu Tập Quán & Video */}
-            <button
-              type="button"
-              className={`frame-action-btn liquid-glass ${isSaved ? 'is-saved-active' : ''}`}
-              onClick={onToggleSave}
-              title={isSaved ? 'Bỏ lưu quán & video' : 'Lưu quán & video vào Bộ sưu tập'}
-              aria-label="Lưu vào bộ sưu tập"
-            >
-              <svg
-                viewBox="0 0 24 24"
-                width="18"
-                height="18"
-                fill={isSaved ? '#ff3b70' : 'none'}
-                stroke={isSaved ? '#ff3b70' : 'currentColor'}
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
-              </svg>
-              <span className="dock-tooltip right-side">
-                {isSaved ? 'Đã lưu quán này (Bấm để bỏ lưu)' : '🔖 Lưu quán & video'}
-              </span>
-            </button>
-=======
-            {/* Nút Lưu quán / Bỏ lưu (Chỉ hiện khi đã đăng nhập) */}
-            {token && (
+            {/* Nút 1 Chạm: Lưu / Bỏ lưu VIDEO đang xem (Chỉ hiện khi đã đăng nhập) */}
+            {isAuthenticated && (
               <button
                 type="button"
-                className={`frame-action-btn liquid-glass ${isSaved ? 'is-saved' : ''}`}
-                onClick={handleToggleSave}
-                aria-label={isSaved ? 'Bỏ lưu quán' : 'Lưu quán yêu thích'}
+                className={`frame-action-btn liquid-glass ${isSaved ? 'is-saved-active' : ''}`}
+                onClick={onToggleSave}
+                title={isSaved ? 'Đã lưu video này (Bấm để bỏ lưu)' : 'Lưu video này'}
+                aria-label="Lưu video này"
               >
                 <svg
                   viewBox="0 0 24 24"
                   width="18"
                   height="18"
-                  fill={isSaved ? '#ff007f' : 'none'}
-                  stroke={isSaved ? '#ff007f' : 'currentColor'}
+                  fill={isSaved ? '#ff3b70' : 'none'}
+                  stroke={isSaved ? '#ff3b70' : 'currentColor'}
                   strokeWidth="2"
                   strokeLinecap="round"
                   strokeLinejoin="round"
                 >
-                  <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z" />
+                  <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z" />
                 </svg>
                 <span className="dock-tooltip right-side">
-                  {isSaved ? 'Đã lưu (Bấm để bỏ lưu)' : '❤️ Lưu quán này'}
+                  {isSaved ? 'Đã lưu video này (Bấm để bỏ lưu)' : 'Lưu video này'}
                 </span>
               </button>
             )}
->>>>>>> Stashed changes
 
             {/* Mở Google Maps định vị quán */}
             <a

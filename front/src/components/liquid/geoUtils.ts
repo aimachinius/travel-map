@@ -10,8 +10,9 @@ export interface LocationHub {
 }
 
 export const POPULAR_HUBS: LocationHub[] = [
-  { id: 'hanoi', name: 'Hà Nội', lat: 21.0285, lng: 105.8542, city: 'Hà Nội', icon: '🏛️' },
+  { id: 'danang', name: 'Đà Nẵng', lat: 16.0616, lng: 108.2212, city: 'Đà Nẵng', icon: '🌉' },
   { id: 'hcm', name: 'TP. Hồ Chí Minh', lat: 10.7769, lng: 106.7009, city: 'TP. HCM', icon: '🏙️' },
+  { id: 'hanoi', name: 'Hà Nội', lat: 21.0285, lng: 105.8542, city: 'Hà Nội', icon: '🏛️' },
 ]
 
 export const RADIUS_OPTIONS = [1, 3, 5, 10, 25] as const
@@ -26,6 +27,11 @@ export interface LandmarkPreset {
 }
 
 export const QUICK_LANDMARKS: LandmarkPreset[] = [
+  // Đà Nẵng
+  { id: 'cau-rong', name: 'Cầu Rồng', lat: 16.0601, lng: 108.2236, icon: '🐉', hubId: 'danang' },
+  { id: 'cho-han', name: 'Chợ Hàn', lat: 16.0683, lng: 108.2244, icon: '🏪', hubId: 'danang' },
+  { id: 'cau-song-han', name: 'Cầu Sông Hàn', lat: 16.0722, lng: 108.2272, icon: '🌉', hubId: 'danang' },
+  { id: 'bien-my-khe', name: 'Biển Mỹ Khê', lat: 16.0650, lng: 108.2460, icon: '🏖️', hubId: 'danang' },
   // TP.HCM
   { id: 'ben-thanh', name: 'Chợ Bến Thành', lat: 10.7725, lng: 106.6980, icon: '🏪', hubId: 'hcm' },
   { id: 'nguyen-hue', name: 'Phố Nguyễn Huệ', lat: 10.7743, lng: 106.7032, icon: '🚶‍♂️', hubId: 'hcm' },
@@ -75,13 +81,6 @@ export function filterVideosByRadius(
   }))
 
   const insideRadius = withDistance.filter((v) => (v.distanceKm ?? 9999) <= radiusKm)
-
-  // Nếu không có video nào nằm trong bán kính quá hẹp, trả về ít nhất 1 video gần nhất
-  if (insideRadius.length === 0 && withDistance.length > 0) {
-    withDistance.sort((a, b) => (a.distanceKm ?? 9999) - (b.distanceKm ?? 9999))
-    return withDistance.slice(0, 1)
-  }
-
   insideRadius.sort((a, b) => (a.distanceKm ?? 0) - (b.distanceKm ?? 0))
   return insideRadius
 }

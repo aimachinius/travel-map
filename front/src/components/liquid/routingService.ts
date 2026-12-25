@@ -82,25 +82,57 @@ function formatStepInstruction(
 }
 
 /**
- * Tính toán thời gian di chuyển thực tế tại đô thị Việt Nam cho 3 loại phương tiện:
- * - 🛵 Xe máy: Tốc độ trung bình ~26 km/h + độ trễ dừng đèn đỏ
- * - 🚕 Taxi / Ô tô: Tốc độ trung bình ~20 km/h + độ trễ ùn ứ
- * - 🚶‍♀️ Đi bộ: Tốc độ dạo phố thư thái ~4.8 km/h
+ * Định dạng thời gian di chuyển dễ đọc theo chuẩn Tiếng Việt:
+ * - < 60 phút: "14 phút"
+ * - 1 giờ .. < 24 giờ: "2 giờ" hoặc "15g 20p"
+ * - >= 24 giờ: "7 ngày 10g"
  */
-function calculateVietnamEstimates(distanceMeters: number, stepsCount: number): RouteEstimates {
+export function formatDurationVi(totalMinutes: number): string {
+  const mins = Math.max(1, Math.round(totalMinutes))
+  if (mins < 60) {
+    return `${mins} phút`
+  }
+  if (mins < 24 * 60) {
+    const h = Math.floor(mins / 60)
+    const m = mins % 60
+    return m === 0 ? `${h} giờ` : `${h}g ${m}p`
+  }
+  const days = Math.floor(mins / (24 * 60))
+  const hours = Math.floor((mins % (24 * 60)) / 60)
+  return hours === 0 ? `${days} ngày` : `${days} ngày ${hours}g`
+}
+
+/**
+ * Tính toán thời gian di chuyển thực tế theo 2 chế độ:
+ * 1. Nội đô (<= 15 km): Xe máy (~26 km/h + đèn đỏ) nhanh hơn Ô tô (~20 km/h + ùn ứ).
+ * 2. Liên tỉnh / đường dài (> 15 km): Dựa trên duration thật của OSRM (theo tốc độ từng đoạn quốc lộ/cao tốc),
+ *    Ô tô (~58-65 km/h) nhanh hơn Xe máy (~45-48 km/h), tránh lỗi ô tô chậm hơn xe máy khi đi xuyên tỉnh.
+ */
+function calculateVietnamEstimates(
+  distanceMeters: number,
+  durationSeconds: number,
+  stepsCount: number,
+  vehicle: RouteVehicle,
+): RouteEstimates {
   const km = distanceMeters / 1000
+  const footMinutes = Math.max(1, Math.round((km / 4.8) * 60))
 
-  // Xe máy: ~26 km/h + 15 giây/ngã rẽ (chờ đèn đỏ)
-  const motorcycleRaw = (km / 26) * 60 + (stepsCount * 0.25)
-  const motorcycleMinutes = Math.max(1, Math.round(motorcycleRaw))
+  if (km <= 15) {
+    const motorcycleMinutes = Math.max(1, Math.round((km / 26) * 60 + stepsCount * 0.25))
+    const carMinutes = Math.max(2, Math.round((km / 20) * 60 + stepsCount * 0.4))
+    return { motorcycleMinutes, carMinutes, footMinutes }
+  }
 
-  // Ô tô / Taxi: ~20 km/h + 25 giây/ngã rẽ
-  const carRaw = (km / 20) * 60 + (stepsCount * 0.4)
-  const carMinutes = Math.max(2, Math.round(carRaw))
-
-  // Đi bộ: ~4.8 km/h
-  const footRaw = (km / 4.8) * 60
-  const footMinutes = Math.max(1, Math.round(footRaw))
+  // Đường dài / liên tỉnh (> 15 km)
+  const osrmDriveMin = vehicle !== 'foot' && durationSeconds > 0 ? durationSeconds / 60 : (km / 55) * 60
+  const carMinutes = Math.max(
+    Math.round(osrmDriveMin * 1.12),
+    Math.round((km / 65) * 60),
+  )
+  const motorcycleMinutes = Math.max(
+    Math.round(carMinutes * 1.25),
+    Math.round((km / 46) * 60),
+  )
 
   return {
     motorcycleMinutes,
@@ -222,7 +254,7 @@ export async function getRouteDirections(
     .slice(0, 2)
   const summaryStreet = mainStreets.length > 0 ? `Qua ${mainStreets.join(' • ')}` : 'Đường phố nội đô'
 
-  const estimates = calculateVietnamEstimates(distanceMeters, steps.length)
+  const estimates = calculateVietnamEstimates(distanceMeters, durationSeconds, steps.length, vehicle)
 
   const result: RouteResult = {
     coordinates,

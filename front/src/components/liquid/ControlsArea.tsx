@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import type { LocationHub } from './geoUtils'
 import { POPULAR_HUBS, RADIUS_OPTIONS } from './geoUtils'
 
@@ -18,6 +18,8 @@ interface ControlsAreaProps {
   matchedCount: number
   isAuthenticated?: boolean
   onRequireLogin?: () => void
+  activeSearchQuery?: string
+  onClearSearch?: () => void
 }
 
 export default function ControlsArea({
@@ -36,13 +38,30 @@ export default function ControlsArea({
   matchedCount,
   isAuthenticated = false,
   onRequireLogin,
+  activeSearchQuery = '',
+  onClearSearch,
 }: ControlsAreaProps) {
   const [pasteNotice, setPasteNotice] = useState(false)
   const [isCollapsed, setIsCollapsed] = useState(false)
+  const [openMenu, setOpenMenu] = useState<'hub' | 'radius' | null>(null)
+  const menuWrapRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!openMenu) return
+    const handleClickOutside = (e: MouseEvent) => {
+      if (menuWrapRef.current && !menuWrapRef.current.contains(e.target as Node)) {
+        setOpenMenu(null)
+      }
+    }
+    document.addEventListener('mousedown', handleClickOutside)
+    return () => document.removeEventListener('mousedown', handleClickOutside)
+  }, [openMenu])
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault()
-    if (!isAuthenticated) {
+    const val = inputValue.trim()
+    const isVideoUrl = /(tiktok\.com|youtu\.?be)/i.test(val)
+    if (isVideoUrl && !isAuthenticated) {
       onRequireLogin?.()
       return
     }
@@ -101,10 +120,10 @@ export default function ControlsArea({
               type="button"
               className={`mode-pill-btn ${filterMode === 'trending' ? 'active' : ''}`}
               onClick={() => onFilterModeChange('trending')}
-              title="Khám phá các video review ẩm thực nổi tiếng"
+              title="Top 20 quán ăn nổi bật nhất hệ thống"
             >
               <span className="mode-pill-icon">🔥</span>
-              <span className="mode-pill-label">Nổi tiếng</span>
+              <span className="mode-pill-label">Nổi bật</span>
             </button>
             <button
               type="button"
@@ -118,76 +137,215 @@ export default function ControlsArea({
           </div>
 
           <div className="filter-right-tools">
+            {activeSearchQuery && (
+              <button
+                type="button"
+                className="controls-collapse-toggle-btn"
+                onClick={() => onClearSearch?.()}
+                title="Xóa bộ lọc từ khóa"
+                style={{ background: 'rgba(22, 101, 52, 0.12)', color: '#166534', fontWeight: 600 }}
+              >
+                <span>🔍 {activeSearchQuery}</span>
+                <span style={{ marginLeft: 4 }}>×</span>
+              </button>
+            )}
             {/* Badge hiển thị số lượng quán tìm thấy */}
             <div className="matched-spots-badge">
               <span className="spots-pulse" />
               <span className="spots-count">
-                {matchedCount} video {filterMode === 'nearby' ? `${selectedRadius}km` : ''}
+                {matchedCount} quán {filterMode === 'nearby' ? `(${selectedRadius}km)` : ''}
               </span>
             </div>
 
-            {/* Nút Thu gọn bản điều khiển theo yêu cầu để xem map rộng hơn */}
+            {/* Nút Thu gọn bảng điều khiển */}
             <button
               type="button"
               className="controls-collapse-toggle-btn"
               onClick={() => setIsCollapsed(true)}
               title="Thu gọn để xem bản đồ rộng hơn"
               aria-label="Thu gọn"
+              style={{ padding: '5px 8px' }}
             >
-              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2.5">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2.5">
                 <polyline points="6 9 12 15 18 9" />
               </svg>
-              <span>Thu gọn</span>
             </button>
           </div>
         </div>
 
-        {/* Hàng 2: Khi ở chế độ 'Quanh đây' -> Hiện bán kính km & Chọn khu vực mốc / GPS */}
+        {/* Hàng 2: Khi ở chế độ 'Quanh đây' -> 1 dòng gọn gồm GPS + Custom Dropdown Khu vực + Custom Dropdown Bán kính */}
         {filterMode === 'nearby' && (
-          <div className="radius-control-panel">
-            {/* Lựa chọn tâm vị trí */}
-            <div className="hub-selector-strip">
-              <span className="strip-label">Vị trí:</span>
-              <div className="hub-chips">
-                <button
-                  type="button"
-                  className={`hub-chip ${currentHub.id === 'user-gps' ? 'active' : ''}`}
-                  onClick={onUseCurrentLocation}
-                  disabled={isLocating}
-                  title="Lấy vị trí GPS hiện tại của bạn"
+          <div
+            ref={menuWrapRef}
+            className="radius-control-panel"
+            style={{
+              display: 'flex',
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: '8px',
+              flexWrap: 'wrap',
+              paddingTop: '8px',
+            }}
+          >
+            <button
+              type="button"
+              className={`hub-chip ${currentHub.id === 'user-gps' ? 'active' : ''}`}
+              onClick={() => {
+                setOpenMenu(null)
+                onUseCurrentLocation()
+              }}
+              disabled={isLocating}
+              title="Lấy vị trí GPS hiện tại của bạn"
+            >
+              <span className="chip-ico">{isLocating ? '⏳' : '📍'}</span>
+              <span>{isLocating ? 'Định vị...' : 'GPS tôi'}</span>
+            </button>
+
+            {/* Custom Dropdown: Khu vực */}
+            <div style={{ position: 'relative' }}>
+              <button
+                type="button"
+                className={`hub-chip ${currentHub.id !== 'user-gps' ? 'active' : ''}`}
+                onClick={() => setOpenMenu((prev) => (prev === 'hub' ? null : 'hub'))}
+                aria-expanded={openMenu === 'hub'}
+              >
+                <span className="chip-ico">{currentHub.icon || '📍'}</span>
+                <span>{currentHub.name}</span>
+                <span style={{ fontSize: '10px', marginLeft: '2px', opacity: 0.75 }}>▾</span>
+              </button>
+
+              {openMenu === 'hub' && (
+                <div
+                  style={{
+                    position: 'absolute',
+                    bottom: 'calc(100% + 8px)',
+                    left: 0,
+                    minWidth: '175px',
+                    background: 'rgba(255, 255, 255, 0.97)',
+                    backdropFilter: 'blur(16px)',
+                    border: '1px solid rgba(27, 67, 50, 0.14)',
+                    borderRadius: '14px',
+                    boxShadow: '0 10px 28px rgba(15, 23, 42, 0.14)',
+                    padding: '6px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '2px',
+                    zIndex: 80,
+                  }}
                 >
-                  <span className="chip-ico">{isLocating ? '⏳' : '📍'}</span>
-                  <span>{isLocating ? 'Định vị...' : 'GPS tôi'}</span>
-                </button>
-                {POPULAR_HUBS.map((hub) => (
-                  <button
-                    key={hub.id}
-                    type="button"
-                    className={`hub-chip ${currentHub.id === hub.id ? 'active' : ''}`}
-                    onClick={() => onSelectHub(hub)}
+                  {POPULAR_HUBS.map((hub) => {
+                    const isSelected = currentHub.id === hub.id
+                    return (
+                      <button
+                        key={hub.id}
+                        type="button"
+                        onClick={() => {
+                          onSelectHub(hub)
+                          setOpenMenu(null)
+                        }}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: '8px',
+                          width: '100%',
+                          padding: '7px 10px',
+                          borderRadius: '10px',
+                          border: 'none',
+                          background: isSelected ? 'rgba(27, 67, 50, 0.1)' : 'transparent',
+                          color: isSelected ? '#1b4332' : '#334155',
+                          fontWeight: isSelected ? 700 : 500,
+                          fontSize: '12.5px',
+                          cursor: 'pointer',
+                          textAlign: 'left',
+                        }}
+                      >
+                        <span>
+                          {hub.icon} {hub.name}
+                        </span>
+                        {isSelected && <span style={{ color: '#1b4332' }}>✓</span>}
+                      </button>
+                    )
+                  })}
+                  <div
+                    style={{
+                      fontSize: '11px',
+                      color: '#64748b',
+                      padding: '6px 10px 3px',
+                      borderTop: '1px dashed rgba(148, 163, 184, 0.35)',
+                      marginTop: '3px',
+                    }}
                   >
-                    <span className="chip-ico">{hub.icon}</span>
-                    <span>{hub.name}</span>
-                  </button>
-                ))}
-              </div>
+                    💡 Chạm hoặc kéo ghim hồng trên bản đồ để đổi tâm
+                  </div>
+                </div>
+              )}
             </div>
 
-            {/* Lựa chọn bán kính km */}
-            <div className="radius-selector-strip">
-              <span className="strip-label">Bán kính:</span>
-              <div className="radius-pills">
-                {RADIUS_OPTIONS.map((km) => (
-                  <button
-                    key={km}
-                    type="button"
-                    className={`radius-pill ${selectedRadius === km ? 'active' : ''}`}
-                    onClick={() => onRadiusChange(km)}
-                  >
-                    {km} km
-                  </button>
-                ))}
-              </div>
+            {/* Custom Dropdown: Bán kính */}
+            <div style={{ position: 'relative' }}>
+              <button
+                type="button"
+                className="hub-chip"
+                onClick={() => setOpenMenu((prev) => (prev === 'radius' ? null : 'radius'))}
+                aria-expanded={openMenu === 'radius'}
+              >
+                <span className="chip-ico">📏</span>
+                <span>{selectedRadius} km</span>
+                <span style={{ fontSize: '10px', marginLeft: '2px', opacity: 0.75 }}>▾</span>
+              </button>
+
+              {openMenu === 'radius' && (
+                <div
+                  style={{
+                    position: 'absolute',
+                    bottom: 'calc(100% + 8px)',
+                    left: 0,
+                    minWidth: '115px',
+                    background: 'rgba(255, 255, 255, 0.97)',
+                    backdropFilter: 'blur(16px)',
+                    border: '1px solid rgba(27, 67, 50, 0.14)',
+                    borderRadius: '14px',
+                    boxShadow: '0 10px 28px rgba(15, 23, 42, 0.14)',
+                    padding: '6px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '2px',
+                    zIndex: 80,
+                  }}
+                >
+                  {RADIUS_OPTIONS.map((km) => {
+                    const isSelected = selectedRadius === km
+                    return (
+                      <button
+                        key={km}
+                        type="button"
+                        onClick={() => {
+                          onRadiusChange(km)
+                          setOpenMenu(null)
+                        }}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          width: '100%',
+                          padding: '7px 10px',
+                          borderRadius: '10px',
+                          border: 'none',
+                          background: isSelected ? 'rgba(27, 67, 50, 0.1)' : 'transparent',
+                          color: isSelected ? '#1b4332' : '#334155',
+                          fontWeight: isSelected ? 700 : 500,
+                          fontSize: '12.5px',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <span>📏 {km} km</span>
+                        {isSelected && <span style={{ color: '#1b4332' }}>✓</span>}
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -216,31 +374,19 @@ export default function ControlsArea({
           <input
             type="text"
             className="video-input"
-            value={isAuthenticated ? inputValue : ''}
-            onChange={(e) => {
-              if (!isAuthenticated) {
-                onRequireLogin?.()
-                return
-              }
-              onInputChange(e.target.value)
-            }}
-            onClick={() => {
-              if (!isAuthenticated) {
-                onRequireLogin?.()
-              }
-            }}
-            readOnly={!isAuthenticated}
+            value={inputValue}
+            onChange={(e) => onInputChange(e.target.value)}
             placeholder={
               isAuthenticated
-                ? 'Dán đường dẫn video TikTok...'
-                : 'Đăng nhập để dán link TikTok phân tích...'
+                ? 'Tìm quán hoặc dán link TikTok...'
+                : 'Tìm quán ăn, món ngon...'
             }
             autoComplete="off"
             spellCheck="false"
-            aria-label="Đường dẫn video TikTok"
+            aria-label="Tìm quán ăn hoặc dán link video TikTok"
           />
 
-          {isAuthenticated && inputValue.length > 0 && (
+          {inputValue.length > 0 && (
             <button
               type="button"
               className="clear-btn"
