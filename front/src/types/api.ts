@@ -115,6 +115,7 @@ export interface VideoSubmitResponse {
   status: string
   cached: boolean
   restaurant?: RestaurantSummary | null
+  restaurants?: RestaurantSummary[]
   created_at: string
 }
 
@@ -125,6 +126,7 @@ export interface AnalysisStatusResponse {
   status: string
   result_place_id: string | null
   restaurant?: RestaurantSummary | null
+  restaurants?: RestaurantSummary[]
   error_message: string | null
   started_at: string | null
   completed_at: string | null

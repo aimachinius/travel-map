@@ -50,11 +50,11 @@
   --transition-glass: transform 0.2s var(--ease-smooth), border-color 0.2s ease, background 0.2s ease, box-shadow 0.2s ease;
 
   position: relative;
-  max-width: 1380px;
-  width: calc(100% - 40px);
-  height: calc(100vh - 104px);
-  margin: 14px auto;
-  border-radius: 24px;
+  max-width: 1480px;
+  width: calc(100% - 20px);
+  height: calc(100vh - 72px);
+  margin: 8px auto;
+  border-radius: 20px;
   border: 1px solid #dce5d5;
   box-shadow: 0 12px 36px rgba(44, 62, 46, 0.10);
   overflow: hidden;
@@ -1199,7 +1199,7 @@
    ========================================================================== */
 .frame-floating-controls {
   position: absolute;
-  right: 16px;
+  right: 22px;
   top: 50%;
   transform: translateY(-50%);
   display: flex;

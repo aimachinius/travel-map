@@ -5,7 +5,7 @@ import time
 from uuid import UUID
 
 import httpx
-from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
 from geoalchemy2.elements import WKTElement
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -316,11 +316,16 @@ async def _enrich_video_dicts_media(
 )
 async def get_hot_places(
     background_tasks: BackgroundTasks,
+    response: Response,
     limit: int = Query(default=20, ge=1, le=50),
     offset: int = Query(default=0, ge=0),
+    dedupe_video: bool = Query(default=False, description="Gom 1 video = 1 mục đại diện (tránh lặp video Foodtour)"),
     db: Session = Depends(get_db),
 ):
-    items = PlaceService.get_hot_places(db=db, limit=limit, offset=offset)
+    items = PlaceService.get_hot_places(db=db, limit=limit, offset=offset, dedupe_video=dedupe_video)
+    total_count = PlaceService.count_hot_places(db=db, dedupe_video=dedupe_video)
+    response.headers["X-Total-Count"] = str(total_count)
+    response.headers["Access-Control-Expose-Headers"] = "X-Total-Count"
 
     now = time.time()
     uncached_indices: list[int] = []
@@ -533,10 +538,11 @@ async def visual_search_places(
     latency_ms = vpr_res.get("latency_ms")
 
     matched_item: VisualSearchPlaceItem | None = None
+    matched_need_geo: tuple[str, str, str, str | None] | None = None
     similar_items: list[VisualSearchPlaceItem] = []
     need_geo_indices: list[tuple[int, str, str]] = []
 
-    # Chỉ mở DB session ngắn sau khi VPR đã trả kết quả
+    # Chỉ mở DB session ngắn sau khi VPR đã trả kết quả (KHÔNG await HTTP trong khối DB session)
     with SessionLocal() as db:
         # 1. Làm giàu tọa độ PostGIS cho quán khớp chính xác (MATCHED)
         if decision == "MATCHED":
@@ -546,23 +552,6 @@ async def visual_search_places(
             best_url = vpr_res.get("best_video_url")
 
             place = _lookup_place_for_vpr(db, pred_group_id, pred_name, pred_addr)
-            if place is None and pred_name:
-                lat, lon, norm_addr = await _geocode_name_and_address(pred_name, pred_addr)
-                if lat is not None and lon is not None:
-                    place = Place(
-                        name=pred_name,
-                        address=pred_addr,
-                        normalized_address=norm_addr or pred_addr or None,
-                        location=WKTElement(f"POINT({lon} {lat})", srid=4326),
-                        latitude=lat,
-                        longitude=lon,
-                        category="Quán ăn",
-                        source="vpr_seed",
-                    )
-                    db.add(place)
-                    db.commit()
-                    db.refresh(place)
-
             if place is not None:
                 v_url, p_vid, thumb, v_cnt = _get_place_video_meta(db, place.id)
                 effective_url = v_url or best_url
@@ -585,6 +574,7 @@ async def visual_search_places(
                     rank=1,
                 )
             elif pred_name:
+                matched_need_geo = (pred_group_id, pred_name, pred_addr, best_url)
                 matched_item = VisualSearchPlaceItem(
                     place_id=None,
                     group_id=pred_group_id,
@@ -670,6 +660,47 @@ async def visual_search_places(
                 similar_items[idx].longitude = glon
                 if gnorm and not similar_items[idx].address:
                     similar_items[idx].address = gnorm
+
+    # 3a. Geocode ngoài DB session cho quán MATCHED dạng seed chưa có trong PostGIS
+    if matched_need_geo is not None and matched_item is not None:
+        m_gid, m_name, m_addr, m_url = matched_need_geo
+        lat, lon, norm_addr = await _geocode_name_and_address(m_name, m_addr)
+        if lat is not None and lon is not None:
+            with SessionLocal() as db_save:
+                new_place = Place(
+                    name=m_name,
+                    address=m_addr,
+                    normalized_address=norm_addr or m_addr or None,
+                    location=WKTElement(f"POINT({lon} {lat})", srid=4326),
+                    latitude=lat,
+                    longitude=lon,
+                    category="Quán ăn",
+                    source="vpr_seed",
+                )
+                db_save.add(new_place)
+                db_save.commit()
+                db_save.refresh(new_place)
+                matched_item.place_id = str(new_place.id)
+                matched_item.latitude = new_place.latitude
+                matched_item.longitude = new_place.longitude
+                matched_item.address = new_place.normalized_address or new_place.address
+
+    # 4. Bổ sung mp4_url & thumbnail_url từ TikWM cho các quán chưa có trong RAM cache (tối đa 3 quán đầu)
+    # để trình phát video phát .mp4 trực tiếp thay vì rơi sang màn hình "Xem video này trên TikTok"
+    all_visual_items = ([matched_item] if matched_item is not None else []) + similar_items
+    need_media_items = [it for it in all_visual_items if it.video_url and not it.mp4_url][:3]
+    if need_media_items:
+        async with httpx.AsyncClient(timeout=6.0, follow_redirects=True) as media_client:
+            media_results = await asyncio.gather(
+                *[_fetch_tiktok_media(media_client, str(it.video_url)) for it in need_media_items],
+                return_exceptions=True,
+            )
+            for it, mres in zip(need_media_items, media_results):
+                if isinstance(mres, dict):
+                    if mres.get("play"):
+                        it.mp4_url = mres["play"]
+                    if mres.get("cover") and not it.thumbnail_url:
+                        it.thumbnail_url = mres["cover"]
 
     return VisualSearchResponse(
         decision=decision,

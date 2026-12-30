@@ -11,6 +11,7 @@ from app.models.analysis_run import AnalysisRun
 from app.models.place import Place
 from app.models.user import User
 from app.models.video import Video
+from app.models.video_place_match import VideoPlaceMatch
 from app.schemas.video import (
     AnalysisStatusResponse,
     RestaurantSummary,
@@ -39,9 +40,55 @@ def _place_to_summary(place: Place | None) -> RestaurantSummary | None:
     )
 
 
-def _analysis_to_response(analysis: AnalysisRun, place: Place | None) -> AnalysisStatusResponse:
+def _get_video_places_summaries(
+    db: Session,
+    video_id: UUID | None,
+    primary_place: Place | None = None,
+) -> list[RestaurantSummary]:
+    """Lấy toàn bộ danh sách quán ăn đã khớp với 1 video (phục vụ Foodtour nhiều quán).
+    Đưa primary_place lên đầu nếu có.
+    """
+    summaries: list[RestaurantSummary] = []
+    seen_ids: set[UUID] = set()
+    if primary_place is not None:
+        s = _place_to_summary(primary_place)
+        if s is not None:
+            summaries.append(s)
+            seen_ids.add(primary_place.id)
+
+    if video_id is None:
+        return summaries
+
+    matched_places = db.scalars(
+        select(Place)
+        .join(VideoPlaceMatch, VideoPlaceMatch.place_id == Place.id)
+        .where(
+            VideoPlaceMatch.video_id == video_id,
+            Place.is_active.is_(True),
+        )
+        .order_by(VideoPlaceMatch.created_at.asc())
+    ).all()
+    for p in matched_places:
+        if p.id in seen_ids:
+            continue
+        s = _place_to_summary(p)
+        if s is not None:
+            summaries.append(s)
+            seen_ids.add(p.id)
+    return summaries
+
+
+def _analysis_to_response(
+    analysis: AnalysisRun,
+    place: Place | None,
+    db: Session | None = None,
+) -> AnalysisStatusResponse:
     resp = AnalysisStatusResponse.model_validate(analysis)
     resp.restaurant = _place_to_summary(place)
+    if db is not None and analysis.status == "COMPLETED":
+        resp.restaurants = _get_video_places_summaries(db, analysis.video_id, place)
+    elif resp.restaurant is not None:
+        resp.restaurants = [resp.restaurant]
     return resp
 
 
@@ -66,6 +113,11 @@ async def submit_video_endpoint(
         )
 
         place = db.get(Place, analysis_run.result_place_id) if analysis_run.result_place_id else None
+        restaurants_list = (
+            _get_video_places_summaries(db, video.id, place)
+            if analysis_run.status == "COMPLETED"
+            else []
+        )
 
         return VideoSubmitResponse(
             analysis_run_id=analysis_run.id,
@@ -74,6 +126,7 @@ async def submit_video_endpoint(
             status=analysis_run.status,
             cached=is_cached,
             restaurant=_place_to_summary(place),
+            restaurants=restaurants_list,
             created_at=analysis_run.created_at,
         )
 
@@ -128,7 +181,7 @@ def get_analysis_history(
         .limit(limit)
     ).all()
 
-    return [_analysis_to_response(analysis, place) for analysis, place in rows]
+    return [_analysis_to_response(analysis, place, db=db) for analysis, place in rows]
 
 
 @router.get(
@@ -150,7 +203,7 @@ def get_analysis_status(
         )
 
     place = db.get(Place, analysis_run.result_place_id) if analysis_run.result_place_id else None
-    return _analysis_to_response(analysis_run, place)
+    return _analysis_to_response(analysis_run, place, db=db)
 
 
 @router.get(

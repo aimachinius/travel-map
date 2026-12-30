@@ -44,3 +44,11 @@ ecc-install.json
 # Temporary files
 *.tmp
 *.bak
+
+# Local dataset outputs, docs & run guide (do not push)
+dataset_pipeline/outputs/
+_demo_test/
+HUONG_DAN_CHAY.md
+*.zip
+*.docx
+*.xlsx

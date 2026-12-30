@@ -42,13 +42,19 @@ export class ApiError extends Error {
   }
 }
 
-/** Lấy Base URL từ biến môi trường hoặc fallback về localhost:8000 */
+/** Lấy Base URL: nếu truy cập qua domain công khai (vd Cloudflare Tunnel), dùng relative path qua Nginx /api/ */
 export function getApiBaseUrl(): string {
+  if (typeof window !== 'undefined') {
+    const host = window.location.hostname
+    if (host && host !== 'localhost' && host !== '127.0.0.1') {
+      return ''
+    }
+  }
   const envUrl = import.meta.env.VITE_API_BASE_URL
   if (typeof envUrl === 'string' && envUrl.trim().length > 0) {
     return envUrl.replace(/\/+$/, '')
   }
-  return 'http://localhost:8000'
+  return ''
 }
 
 /** Lấy Auth Token từ LocalStorage */
@@ -349,6 +355,7 @@ export const placesApi = {
       category?: string | null
       description?: string | null
       video_count: number
+      video_place_count?: number
       save_count: number
       hot_score: number
       platform_video_id?: string | null
@@ -360,6 +367,51 @@ export const placesApi = {
     }>
   > {
     return request('/api/v1/places/hot', { method: 'GET' }, { limit, offset })
+  },
+
+  /** Lấy danh sách Địa điểm Hot kèm tổng số mục thực tế trong DB (qua header X-Total-Count) */
+  async getHotPlacesWithTotal(limit = 20, offset = 0, dedupeVideo = false): Promise<{
+    items: Array<{
+      id: string
+      name: string
+      address?: string | null
+      latitude?: number | null
+      longitude?: number | null
+      category?: string | null
+      description?: string | null
+      video_count: number
+      video_place_count?: number
+      save_count: number
+      hot_score: number
+      platform_video_id?: string | null
+      video_url?: string | null
+      author_name?: string | null
+      video_caption?: string | null
+      thumbnail_url?: string | null
+      mp4_url?: string | null
+    }>
+    total: number
+  }> {
+    const baseUrl = getApiBaseUrl()
+    const qs = `limit=${encodeURIComponent(String(limit))}&offset=${encodeURIComponent(String(offset))}${dedupeVideo ? '&dedupe_video=true' : ''}`
+    const url = `${baseUrl}/api/v1/places/hot?${qs}`
+    const controller = new AbortController()
+    const timeoutId = setTimeout(() => controller.abort(), 30000)
+    try {
+      const res = await fetch(url, { method: 'GET', signal: controller.signal })
+      if (!res.ok) {
+        throw new ApiError(res.status, `Yêu cầu thất bại (${res.status})`)
+      }
+      const items = await res.json()
+      const rawTotal = res.headers.get('X-Total-Count')
+      const parsedTotal = rawTotal ? Number.parseInt(rawTotal, 10) : NaN
+      return {
+        items: Array.isArray(items) ? items : [],
+        total: Number.isFinite(parsedTotal) ? parsedTotal : Array.isArray(items) ? items.length : 0,
+      }
+    } finally {
+      clearTimeout(timeoutId)
+    }
   },
 
   /** Lấy danh sách địa điểm người dùng đã lưu */

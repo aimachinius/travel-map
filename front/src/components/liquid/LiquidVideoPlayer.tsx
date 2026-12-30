@@ -18,6 +18,9 @@ interface LiquidVideoPlayerProps {
   placeReviewLoading?: boolean
   onExitPlaceReview?: () => void
   onOpenPlaceReviews?: () => void
+  onOpenFoodtour?: () => void
+  displayTotalCount?: number
+  exploreCounterLabel?: 'Quán' | 'Video'
   isRoutingActive?: boolean
   onToggleRouting?: () => void
   isSaved?: boolean
@@ -43,7 +46,9 @@ export default function LiquidVideoPlayer({
   placeReviewName,
   placeReviewLoading = false,
   onExitPlaceReview,
-  onOpenPlaceReviews,
+  onOpenFoodtour,
+  displayTotalCount,
+  exploreCounterLabel = 'Quán',
   isRoutingActive = false,
   onToggleRouting,
   isSaved = false,
@@ -549,19 +554,22 @@ export default function LiquidVideoPlayer({
       ? currentVideo.url.trim()
       : '#'
 
-  const totalItems = playlist.length
-  const safeIdx = totalItems > 0 ? Math.min(Math.max(0, currentIndex), totalItems - 1) : 0
+  const totalItems =
+    typeof displayTotalCount === 'number' && displayTotalCount > 0
+      ? Math.max(displayTotalCount, playlist.length)
+      : playlist.length
+  const safeIdx = playlist.length > 0 ? Math.min(Math.max(0, currentIndex), playlist.length - 1) : 0
 
   return (
     <section className="video-display-area" aria-label="Khung hiển thị Video TikTok">
       {/* Thanh trạng thái nằm NGOÀI khung phát video (không đè lên nội dung TikTok) */}
-      {isActive && (totalItems > 0 || viewMode === 'place-review') && (
+      {isActive && (totalItems > 0 || viewMode === 'place-review' || viewMode === 'foodtour') && (
         <div
-          className={`video-mode-topbar ${viewMode === 'place-review' ? 'is-place-review' : 'is-explore'}`}
+          className={`video-mode-topbar ${viewMode === 'place-review' || viewMode === 'foodtour' ? 'is-place-review' : 'is-explore'}`}
           role="status"
           aria-live="polite"
         >
-          {viewMode === 'place-review' ? (
+          {viewMode === 'place-review' || viewMode === 'foodtour' ? (
             <>
               <button
                 type="button"
@@ -577,26 +585,80 @@ export default function LiquidVideoPlayer({
               >
                 {placeReviewName || currentVideo?.locationName || 'Review quán'}
               </span>
+              {viewMode === 'foodtour' && totalItems >= 2 && (
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 2, flexShrink: 0 }}>
+                  <button
+                    type="button"
+                    onClick={onPrevVideo}
+                    aria-label="Quán trước trong video"
+                    title="Quán trước trong video (↑)"
+                    style={{
+                      width: 22,
+                      height: 22,
+                      borderRadius: '999px',
+                      border: '1px solid rgba(255,255,255,0.35)',
+                      background: 'rgba(255,255,255,0.16)',
+                      color: 'inherit',
+                      fontSize: 13,
+                      lineHeight: 1,
+                      cursor: 'pointer',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      padding: 0,
+                    }}
+                  >
+                    ‹
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onNextVideo}
+                    aria-label="Quán tiếp trong video"
+                    title="Quán tiếp trong video (↓)"
+                    style={{
+                      width: 22,
+                      height: 22,
+                      borderRadius: '999px',
+                      border: '1px solid rgba(255,255,255,0.35)',
+                      background: 'rgba(255,255,255,0.16)',
+                      color: 'inherit',
+                      fontSize: 13,
+                      lineHeight: 1,
+                      cursor: 'pointer',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      padding: 0,
+                    }}
+                  >
+                    ›
+                  </button>
+                </div>
+              )}
               <span className="video-mode-counter">
-                {placeReviewLoading ? 'Đang tải...' : `Video ${safeIdx + 1}/${Math.max(1, totalItems)}`}
+                {placeReviewLoading
+                  ? 'Đang tải...'
+                  : `${viewMode === 'foodtour' ? 'Quán' : 'Video'} ${safeIdx + 1}/${Math.max(1, totalItems)}`}
               </span>
             </>
           ) : (
             <>
               <span className="video-mode-counter is-explore">
-                Quán {safeIdx + 1}/{totalItems}
+                {exploreCounterLabel} {safeIdx + 1}/{totalItems}
               </span>
-              {onOpenPlaceReviews && currentVideo && (currentVideo.videoCount || 1) >= 2 ? (
+              {onOpenFoodtour && currentVideo && (currentVideo.videoPlaceCount || 1) >= 2 ? (
                 <button
                   type="button"
                   className="video-mode-more-reviews-btn"
-                  onClick={onOpenPlaceReviews}
-                  title="Xem toàn bộ video review của quán này"
+                  onClick={onOpenFoodtour}
+                  title="Video Foodtour này có nhiều quán — bấm để xem riêng toàn bộ ghim"
                 >
-                  🎬 {currentVideo.videoCount} video ›
+                  📍 {currentVideo.videoPlaceCount} quán ›
                 </button>
               ) : (
-                <span className="video-mode-hint">↑↓ Quán khác</span>
+                <span className="video-mode-hint">
+                  ↑↓ {exploreCounterLabel === 'Video' ? 'Video khác' : 'Quán khác'}
+                </span>
               )}
             </>
           )}
@@ -750,7 +812,8 @@ export default function LiquidVideoPlayer({
               isActive &&
               slidingWindow.map(({ item, role }) => {
                 const isCurrent = role === 'current'
-                const hasValidTikTokId = /^\d{8,}$/.test(item.id)
+                const rawTikTokId = item.id.split('__')[0]
+                const hasValidTikTokId = /^\d{8,}$/.test(rawTikTokId)
                 if (!hasValidTikTokId) {
                   return (
                     <div
@@ -788,7 +851,7 @@ export default function LiquidVideoPlayer({
                         delete iframeRefs.current[item.id]
                       }
                     }}
-                    src={`https://www.tiktok.com/player/v1/${item.id}?embed_from=webapp_share&music_info=0&description=0&autoplay=1&muted=1&rel=0&loop=1`}
+                    src={`https://www.tiktok.com/player/v1/${rawTikTokId}?embed_from=webapp_share&music_info=0&description=0&autoplay=1&muted=1&rel=0&loop=1`}
                     title={isCurrent ? currentVideo?.title || 'TikTok Video Player' : `Buffered Video ${item.id}`}
                     allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
                     sandbox="allow-scripts allow-same-origin allow-forms"
@@ -1118,7 +1181,7 @@ export default function LiquidVideoPlayer({
             {/* Divider */}
             <div className="stream-nav-divider" />
 
-            {/* Prev Video */}
+            {/* Prev Video / Place */}
             <button
               type="button"
               className="frame-action-btn liquid-glass"
@@ -1126,7 +1189,11 @@ export default function LiquidVideoPlayer({
                 markSwiped()
                 onPrevVideo()
               }}
-              aria-label="Video trước"
+              aria-label={
+                viewMode === 'place-review' || (viewMode === 'explore' && exploreCounterLabel === 'Video')
+                  ? 'Video trước'
+                  : 'Quán trước'
+              }
             >
               <svg
                 viewBox="0 0 24 24"
@@ -1140,10 +1207,14 @@ export default function LiquidVideoPlayer({
               >
                 <polyline points="18 15 12 9 6 15" />
               </svg>
-              <span className="dock-tooltip right-side">Video trước (↑)</span>
+              <span className="dock-tooltip right-side">
+                {viewMode === 'place-review' || (viewMode === 'explore' && exploreCounterLabel === 'Video')
+                  ? 'Video trước (↑)'
+                  : 'Quán trước (↑)'}
+              </span>
             </button>
 
-            {/* Next Video */}
+            {/* Next Video / Place */}
             <button
               type="button"
               className="frame-action-btn liquid-glass"
@@ -1151,7 +1222,11 @@ export default function LiquidVideoPlayer({
                 markSwiped()
                 onNextVideo()
               }}
-              aria-label="Video tiếp"
+              aria-label={
+                viewMode === 'place-review' || (viewMode === 'explore' && exploreCounterLabel === 'Video')
+                  ? 'Video tiếp'
+                  : 'Quán tiếp'
+              }
             >
               <svg
                 viewBox="0 0 24 24"
@@ -1165,7 +1240,11 @@ export default function LiquidVideoPlayer({
               >
                 <polyline points="6 9 12 15 18 9" />
               </svg>
-              <span className="dock-tooltip right-side">Video tiếp (↓)</span>
+              <span className="dock-tooltip right-side">
+                {viewMode === 'place-review' || (viewMode === 'explore' && exploreCounterLabel === 'Video')
+                  ? 'Video tiếp (↓)'
+                  : 'Quán tiếp (↓)'}
+              </span>
             </button>
           </div>,
           document.body,

@@ -2,20 +2,24 @@ import { useEffect, useMemo, useState } from 'react'
 import type { DrawerMode, SavedFoodSpotItem, VideoPlaylistItem } from './types'
 import { videosApi } from '../../services/api'
 
+interface HistoryRestaurant {
+  id: string
+  name: string
+  address?: string | null
+  latitude?: number | null
+  longitude?: number | null
+  category?: string | null
+}
+
 interface HistoryEntry {
   id: string
+  video_id?: string | null
   submitted_url: string
   status: string
   created_at: string
   error_message?: string | null
-  restaurant?: {
-    id: string
-    name: string
-    address?: string | null
-    latitude?: number | null
-    longitude?: number | null
-    category?: string | null
-  } | null
+  restaurant?: HistoryRestaurant | null
+  restaurants?: HistoryRestaurant[]
 }
 
 export interface SavedPlaceItem {
@@ -44,11 +48,13 @@ interface LiquidDrawerProps {
   onUnsavePlace?: (placeId: string) => void
   onSelectHistoryPlace?: (item: {
     url: string
+    videoId?: string | null
     name: string
     address: string
     lat: number
     lng: number
     placeId: string
+    restaurants?: HistoryRestaurant[]
   }) => void
 }
 
@@ -376,9 +382,21 @@ export default function LiquidDrawer({
               ) : (
                 historyItems.map((item) => {
                   const rest = item.restaurant
-                  const hasCoords =
-                    rest && typeof rest.latitude === 'number' && typeof rest.longitude === 'number'
-                  const isUnknown = item.status === 'COMPLETED' && !rest
+                  const allRests =
+                    Array.isArray(item.restaurants) && item.restaurants.length > 0
+                      ? item.restaurants
+                      : rest
+                        ? [rest]
+                        : []
+                  const validCoordsRests = allRests.filter(
+                    (r): r is HistoryRestaurant & { latitude: number; longitude: number } =>
+                      typeof r.latitude === 'number' && typeof r.longitude === 'number',
+                  )
+                  const primaryRest =
+                    validCoordsRests[0] || rest || (allRests.length > 0 ? allRests[0] : null)
+                  const hasCoords = validCoordsRests.length > 0
+                  const isFoodtourEntry = validCoordsRests.length >= 2
+                  const isUnknown = item.status === 'COMPLETED' && !primaryRest
                   const timeStr = item.created_at
                     ? new Date(item.created_at).toLocaleString('vi-VN', {
                         hour: '2-digit',
@@ -391,8 +409,10 @@ export default function LiquidDrawer({
                   let badgeText = 'Đang xử lý'
                   let badgeBg = 'rgba(2, 132, 199, 0.12)'
                   let badgeColor = '#0284c7'
-                  if (item.status === 'COMPLETED' && rest) {
-                    badgeText = 'Đã tìm thấy'
+                  if (item.status === 'COMPLETED' && primaryRest) {
+                    badgeText = isFoodtourEntry
+                      ? `Foodtour · ${validCoordsRests.length} quán`
+                      : 'Đã tìm thấy'
                     badgeBg = 'rgba(22, 163, 74, 0.14)'
                     badgeColor = '#15803d'
                   } else if (isUnknown) {
@@ -411,26 +431,28 @@ export default function LiquidDrawer({
                       className="drawer-card liquid-glass"
                       style={{ cursor: hasCoords ? 'pointer' : 'default' }}
                       onClick={() => {
-                        if (hasCoords && rest && onSelectHistoryPlace) {
+                        if (hasCoords && primaryRest && onSelectHistoryPlace) {
                           onSelectHistoryPlace({
                             url: item.submitted_url,
-                            name: rest.name,
-                            address: rest.address || '',
-                            lat: rest.latitude as number,
-                            lng: rest.longitude as number,
-                            placeId: rest.id,
+                            videoId: item.video_id ?? undefined,
+                            name: primaryRest.name,
+                            address: primaryRest.address || '',
+                            lat: primaryRest.latitude as number,
+                            lng: primaryRest.longitude as number,
+                            placeId: primaryRest.id,
+                            restaurants: validCoordsRests,
                           })
                           onClose()
                         }
                       }}
                     >
-                      <div className="drawer-card-icon">{rest ? '🍜' : isUnknown ? '❓' : '⚡'}</div>
+                      <div className="drawer-card-icon">{primaryRest ? '🍜' : isUnknown ? '❓' : '⚡'}</div>
                       <div className="drawer-card-info">
                         <div className="drawer-card-title">
-                          {rest ? rest.name : isUnknown ? 'Không tìm thấy địa điểm' : item.submitted_url}
+                          {primaryRest ? primaryRest.name : isUnknown ? 'Không tìm thấy địa điểm' : item.submitted_url}
                         </div>
                         <div className="drawer-card-desc">
-                          {rest?.address ? `📍 ${rest.address}` : item.submitted_url}
+                          {primaryRest?.address ? `📍 ${primaryRest.address}` : item.submitted_url}
                           {timeStr ? ` • ${timeStr}` : ''}
                         </div>
                       </div>

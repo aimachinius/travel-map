@@ -1,4 +1,5 @@
 import logging
+import re
 from typing import Any
 from uuid import UUID
 
@@ -65,6 +66,18 @@ class PlaceService:
             .subquery()
         )
 
+        # 2b. Subquery đếm số quán active của từng video (để không dùng caption/transcript video Foodtour kéo quán khác)
+        video_place_counts = (
+            select(
+                VideoPlaceMatch.video_id.label("video_id"),
+                func.count(func.distinct(VideoPlaceMatch.place_id)).label("place_count"),
+            )
+            .join(Place, Place.id == VideoPlaceMatch.place_id)
+            .where(Place.is_active.is_(True))
+            .group_by(VideoPlaceMatch.video_id)
+            .subquery()
+        )
+
         conditions = [
             Place.location.isnot(None),
             Place.is_active.is_(True),
@@ -73,22 +86,47 @@ class PlaceService:
             conditions.append(func.ST_DWithin(place_geog, user_geog, radius_m))
 
         kw_clean = query_str.strip() if query_str and query_str.strip() else None
-        if kw_clean:
-            kw = func.lower(func.unaccent(kw_clean))
-            pattern = func.concat("%", kw, "%")
+        kw_norm_py = re.sub(r"\s+", " ", re.sub(r"[,.;]+", " ", kw_clean)).strip() if kw_clean else ""
+        if kw_norm_py:
+            kw_escaped = re.sub(r"([.^$*+?{}\[\]|()\\])", r"\\\1", kw_norm_py)
+            # Khớp theo ranh giới từ (\m...\M của PostgreSQL) sau khi bỏ dấu:
+            # 'ram' khớp 'ram/răm/râm' nhưng KHÔNG khớp 'trăm' (tram) hay 'gram'.
+            word_regex = func.concat(r"\m", func.lower(func.unaccent(kw_escaped)), r"\M")
+
+            def _norm_col(col):
+                # Bỏ dấu phẩy/chấm/chấm phẩy và gộp khoảng trắng thừa để 'ba đình hà nội' khớp 'Ba Đình, Hà Nội'
+                return func.regexp_replace(
+                    func.lower(func.unaccent(func.coalesce(col, ""))),
+                    r"[,.;\s]+",
+                    " ",
+                    "g",
+                )
+
+            place_name_match_cond = _norm_col(Place.name).op("~")(word_regex)
+            place_addr_match_cond = or_(
+                _norm_col(Place.address).op("~")(word_regex),
+                _norm_col(Place.normalized_address).op("~")(word_regex),
+            )
             video_kw_match_cond = or_(
-                func.lower(func.unaccent(func.coalesce(Video.title, ""))).ilike(pattern),
-                func.lower(func.unaccent(func.coalesce(Video.caption, ""))).ilike(pattern),
-                func.lower(func.unaccent(func.coalesce(Video.transcript, ""))).ilike(pattern),
-                func.lower(func.unaccent(func.coalesce(Video.transcript_text, ""))).ilike(pattern),
+                _norm_col(Video.title).op("~")(word_regex),
+                _norm_col(Video.caption).op("~")(word_regex),
+                _norm_col(Video.transcript).op("~")(word_regex),
+                _norm_col(Video.transcript_text).op("~")(word_regex),
             )
-            place_kw_match_cond = or_(
-                func.lower(func.unaccent(func.coalesce(Place.name, ""))).ilike(pattern),
-                func.lower(func.unaccent(func.coalesce(Place.address, ""))).ilike(pattern),
-                func.lower(func.unaccent(func.coalesce(Place.normalized_address, ""))).ilike(pattern),
+            # Chỉ khớp theo mô tả/phụ đề video khi là video 1 quán duy nhất;
+            # video Foodtour (>= 2 quán) vẫn hiển thị bình thường nếu quán khớp tên/địa chỉ.
+            single_video_kw_match_cond = video_kw_match_cond & (
+                func.coalesce(video_place_counts.c.place_count, 0) == 1
             )
-            conditions.append(or_(place_kw_match_cond, video_kw_match_cond))
-            kw_priority_expr = case((video_kw_match_cond, 1), else_=0)
+            conditions.append(
+                or_(place_name_match_cond, place_addr_match_cond, single_video_kw_match_cond)
+            )
+            kw_priority_expr = case(
+                (place_name_match_cond, 3),
+                (place_addr_match_cond, 2),
+                (single_video_kw_match_cond, 1),
+                else_=0,
+            )
         else:
             kw_priority_expr = case((Video.id.isnot(None), 0), else_=0)
 
@@ -127,6 +165,7 @@ class PlaceService:
             .join(VideoPlaceMatch, VideoPlaceMatch.video_id == Video.id)
             .join(Place, Place.id == VideoPlaceMatch.place_id)
             .outerjoin(video_save_stats, video_save_stats.c.video_id == Video.id)
+            .outerjoin(video_place_counts, video_place_counts.c.video_id == Video.id)
             .where(*conditions)
             .subquery()
         )
@@ -385,6 +424,7 @@ class PlaceService:
         db: Session,
         limit: int = 20,
         offset: int = 0,
+        dedupe_video: bool = False,
     ) -> list[dict[str, Any]]:
         """
         Thống kê Địa điểm Hot công khai (không cần đăng nhập):
@@ -434,37 +474,100 @@ class PlaceService:
         s_count_expr = func.coalesce(save_stats.c.save_count, 0)
         hot_score_expr = (v_count_expr * 2 + s_count_expr * 3).label("hot_score")
 
-        rows = db.execute(
-            select(
-                Place,
-                v_count_expr.label("video_count"),
-                s_count_expr.label("save_count"),
-                hot_score_expr,
+        if dedupe_video:
+            # Gom theo từng video_id đại diện để tab Nổi bật không bị phát lặp 1 video Foodtour nhiều lần
+            # Mỗi video chọn 1 quán đại diện (điểm hot cao nhất -> mới nhất)
+            rep_vid_per_place = (
+                select(
+                    VideoPlaceMatch.place_id.label("place_id"),
+                    Video.id.label("video_id"),
+                )
+                .join(Video, Video.id == VideoPlaceMatch.video_id)
+                .distinct(VideoPlaceMatch.place_id)
+                .order_by(VideoPlaceMatch.place_id, Video.created_at.desc())
+                .subquery()
             )
-            .join(video_stats, video_stats.c.place_id == Place.id)
-            .outerjoin(save_stats, save_stats.c.place_id == Place.id)
-            .where(
-                Place.is_active.is_(True),
-                Place.latitude.isnot(None),
-                Place.longitude.isnot(None),
-                video_stats.c.video_count >= 1,
+            ranked_places = (
+                select(
+                    Place.id.label("place_id"),
+                    hot_score_expr.label("hot_score"),
+                    video_stats.c.latest_video_at.label("latest_video_at"),
+                    Place.created_at.label("place_created_at"),
+                    func.row_number()
+                    .over(
+                        partition_by=rep_vid_per_place.c.video_id,
+                        order_by=(
+                            hot_score_expr.desc(),
+                            video_stats.c.latest_video_at.desc().nullslast(),
+                            Place.created_at.desc(),
+                        ),
+                    )
+                    .label("vrn"),
+                )
+                .join(video_stats, video_stats.c.place_id == Place.id)
+                .join(rep_vid_per_place, rep_vid_per_place.c.place_id == Place.id)
+                .outerjoin(save_stats, save_stats.c.place_id == Place.id)
+                .where(
+                    Place.is_active.is_(True),
+                    Place.latitude.isnot(None),
+                    Place.longitude.isnot(None),
+                    video_stats.c.video_count >= 1,
+                )
+                .subquery()
             )
-            .order_by(
-                hot_score_expr.desc(),
-                video_stats.c.latest_video_at.desc().nullslast(),
-                Place.created_at.desc(),
-            )
-            .offset(offset)
-            .limit(limit)
-        ).all()
+            rows = db.execute(
+                select(
+                    Place,
+                    v_count_expr.label("video_count"),
+                    s_count_expr.label("save_count"),
+                    hot_score_expr,
+                )
+                .join(ranked_places, ranked_places.c.place_id == Place.id)
+                .join(video_stats, video_stats.c.place_id == Place.id)
+                .outerjoin(save_stats, save_stats.c.place_id == Place.id)
+                .where(ranked_places.c.vrn == 1)
+                .order_by(
+                    hot_score_expr.desc(),
+                    video_stats.c.latest_video_at.desc().nullslast(),
+                    Place.created_at.desc(),
+                )
+                .offset(offset)
+                .limit(limit)
+            ).all()
+        else:
+            rows = db.execute(
+                select(
+                    Place,
+                    v_count_expr.label("video_count"),
+                    s_count_expr.label("save_count"),
+                    hot_score_expr,
+                )
+                .join(video_stats, video_stats.c.place_id == Place.id)
+                .outerjoin(save_stats, save_stats.c.place_id == Place.id)
+                .where(
+                    Place.is_active.is_(True),
+                    Place.latitude.isnot(None),
+                    Place.longitude.isnot(None),
+                    video_stats.c.video_count >= 1,
+                )
+                .order_by(
+                    hot_score_expr.desc(),
+                    video_stats.c.latest_video_at.desc().nullslast(),
+                    Place.created_at.desc(),
+                )
+                .offset(offset)
+                .limit(limit)
+            ).all()
 
         place_ids = [place.id for place, _, _, _ in rows]
         latest_video_map: dict[UUID, Any] = {}
+        video_place_count_map: dict[UUID, int] = {}
         if place_ids:
             # Dùng DISTINCT ON (place_id) và chỉ chọn các cột nhẹ (tránh kéo transcript nặng về RAM)
             vid_rows = db.execute(
                 select(
                     VideoPlaceMatch.place_id,
+                    Video.id.label("video_id"),
                     Video.platform_video_id,
                     Video.video_url,
                     Video.author_name,
@@ -479,6 +582,25 @@ class PlaceService:
             ).all()
             for row in vid_rows:
                 latest_video_map[row.place_id] = row
+
+            rep_video_ids = list({row.video_id for row in vid_rows if row.video_id})
+            if rep_video_ids:
+                vpc_rows = db.execute(
+                    select(
+                        VideoPlaceMatch.video_id,
+                        func.count(func.distinct(Place.id)).label("place_cnt"),
+                    )
+                    .join(Place, Place.id == VideoPlaceMatch.place_id)
+                    .where(
+                        VideoPlaceMatch.video_id.in_(rep_video_ids),
+                        Place.is_active.is_(True),
+                        Place.latitude.isnot(None),
+                        Place.longitude.isnot(None),
+                    )
+                    .group_by(VideoPlaceMatch.video_id)
+                ).all()
+                for vpc_row in vpc_rows:
+                    video_place_count_map[vpc_row.video_id] = int(vpc_row.place_cnt or 1)
 
         items: list[dict[str, Any]] = []
         for place, v_count, s_count, h_score in rows:
@@ -505,6 +627,7 @@ class PlaceService:
                 "category": place.category or "Quán ăn",
                 "description": place.description,
                 "video_count": int(v_count or 0),
+                "video_place_count": video_place_count_map.get(vid.video_id, 1) if vid else 1,
                 "save_count": int(s_count or 0),
                 "hot_score": int(h_score or 0),
                 "platform_video_id": vid.platform_video_id if vid else None,
@@ -515,3 +638,49 @@ class PlaceService:
             })
 
         return items
+
+    @classmethod
+    def count_hot_places(cls, db: Session, dedupe_video: bool = False) -> int:
+        """Đếm tổng số mục hợp lệ xuất hiện trong tab Nổi bật (theo quán hoặc theo video duy nhất)."""
+        if dedupe_video:
+            rep_vid_per_place = (
+                select(
+                    VideoPlaceMatch.place_id.label("place_id"),
+                    Video.id.label("video_id"),
+                )
+                .join(Video, Video.id == VideoPlaceMatch.video_id)
+                .distinct(VideoPlaceMatch.place_id)
+                .order_by(VideoPlaceMatch.place_id, Video.created_at.desc())
+                .subquery()
+            )
+            return int(
+                db.scalar(
+                    select(func.count(func.distinct(rep_vid_per_place.c.video_id)))
+                    .join(Place, Place.id == rep_vid_per_place.c.place_id)
+                    .where(
+                        Place.is_active.is_(True),
+                        Place.latitude.isnot(None),
+                        Place.longitude.isnot(None),
+                    )
+                )
+                or 0
+            )
+        video_stats = (
+            select(VideoPlaceMatch.place_id.label("place_id"))
+            .join(Video, Video.id == VideoPlaceMatch.video_id)
+            .group_by(VideoPlaceMatch.place_id)
+            .having(func.count(func.distinct(VideoPlaceMatch.video_id)) >= 1)
+            .subquery()
+        )
+        return int(
+            db.scalar(
+                select(func.count(Place.id))
+                .join(video_stats, video_stats.c.place_id == Place.id)
+                .where(
+                    Place.is_active.is_(True),
+                    Place.latitude.isnot(None),
+                    Place.longitude.isnot(None),
+                )
+            )
+            or 0
+        )

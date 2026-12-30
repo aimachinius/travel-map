@@ -17,6 +17,7 @@ interface ControlsAreaProps {
   onUseCurrentLocation: () => void
   isLocating: boolean
   matchedCount: number
+  unitLabel?: 'quán' | 'video'
   isAuthenticated?: boolean
   onRequireLogin?: () => void
   activeSearchQuery?: string
@@ -43,6 +44,7 @@ export default function ControlsArea({
   onUseCurrentLocation,
   isLocating,
   matchedCount,
+  unitLabel = 'quán',
   isAuthenticated = false,
   onRequireLogin,
   activeSearchQuery = '',
@@ -162,7 +164,7 @@ export default function ControlsArea({
             <div className="matched-spots-badge">
               <span className="spots-pulse" />
               <span className="spots-count">
-                {matchedCount} quán {filterMode === 'nearby' ? `(${selectedRadius}km)` : ''}
+                {matchedCount} {unitLabel} {filterMode === 'nearby' ? `(${selectedRadius}km)` : ''}
               </span>
             </div>
 

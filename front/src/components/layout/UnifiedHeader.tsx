@@ -195,7 +195,7 @@ export default function UnifiedHeader() {
             onClick={handleGoExplore}
             className={`unified-nav-item ${isExplore ? 'is-active' : ''}`}
           >
-            Bản đồ Review ⌖
+            Bản đồ
           </a>
 
           {/* Tài khoản người dùng */}

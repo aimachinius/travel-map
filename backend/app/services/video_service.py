@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.models.analysis_run import AnalysisRun
 from app.models.video import Video
+from app.models.video_place_match import VideoPlaceMatch
 from app.schemas.video import VideoSubmitRequest
 
 logger = logging.getLogger(__name__)
@@ -221,6 +222,37 @@ async def submit_video(
                 db.rollback()
                 raise
             return video, cloned_run, True
+
+        # 2a-bis. Dự phòng: Nếu video đã có sẵn địa điểm trong video_place_matches (vd dữ liệu seed)
+        # nhưng chưa từng có bản ghi AnalysisRun -> tái sử dụng luôn, không gọi lại AI
+        existing_match = db.scalar(
+            select(VideoPlaceMatch)
+            .where(VideoPlaceMatch.video_id == video.id)
+            .order_by(VideoPlaceMatch.created_at.desc())
+            .limit(1)
+        )
+        if existing_match is not None:
+            now = datetime.now(timezone.utc)
+            seeded_run = AnalysisRun(
+                user_id=user_id,
+                video_id=video.id,
+                submitted_url=video_url,
+                status="COMPLETED",
+                result_place_id=existing_match.place_id,
+                trigger_source="USER_SUBMIT",
+                priority=1,
+                started_at=now,
+                completed_at=now,
+            )
+            db.add(seeded_run)
+            try:
+                db.commit()
+                db.refresh(video)
+                db.refresh(seeded_run)
+            except Exception:
+                db.rollback()
+                raise
+            return video, seeded_run, True
 
         # 2b. Chặn gửi trùng khi CHÍNH USER HIỆN TẠI đã có run đang PENDING hoặc PROCESSING
         own_inflight = db.scalar(

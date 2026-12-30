@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import math
 import re
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -247,6 +248,76 @@ def fail_analysis(
     return analysis
 
 
+_KNOWN_VN_CITIES: list[tuple[str, tuple[str, ...]]] = [
+    ("Đà Nẵng", ("đà nẵng", "da nang", "tp đn", "tp. đn", "tp.đn", "tp.dn")),
+    ("Hà Nội", ("hà nội", "ha noi", "tp hn", "tp. hn", "tp.hn")),
+    ("Hồ Chí Minh", ("hồ chí minh", "ho chi minh", "tphcm", "tp.hcm", "tp hcm", "tp. hcm", "sài gòn", "sai gon")),
+    ("Huế", ("thừa thiên huế", "thua thien hue", "tp huế", "tp. huế", "huế")),
+    ("Hội An", ("hội an", "hoi an")),
+    ("Cần Thơ", ("cần thơ", "can tho")),
+    ("Hải Phòng", ("hải phòng", "hai phong")),
+    ("Nha Trang", ("nha trang", "khánh hòa", "khanh hoa")),
+    ("Đà Lạt", ("đà lạt", "da lat")),
+    ("Quy Nhơn", ("quy nhơn", "quy nhon")),
+    ("Vũng Tàu", ("vũng tàu", "vung tau")),
+    ("Biên Hòa", ("biên hòa", "bien hoa")),
+    ("Phan Thiết", ("phan thiết", "phan thiet")),
+    ("Hạ Long", ("hạ long", "ha long")),
+    ("Vinh", ("tp vinh", "tp. vinh", "nghệ an", "nghe an")),
+]
+
+_TIMESTAMP_ADDR_RE = re.compile(r"^\s*\d{1,2}:\d{2}\s*[-–:]")
+
+
+def _detect_city_in_text(text: str | None) -> str | None:
+    if not text:
+        return None
+    low = text.lower()
+    for canonical, aliases in _KNOWN_VN_CITIES:
+        for alias in aliases:
+            if re.search(rf"(?<!\w){re.escape(alias)}(?!\w)", low):
+                return canonical
+    # Viết tắt ngắn ở cuối địa chỉ như ", ĐN" hoặc ", HN" hoặc ", HCM"
+    if re.search(r"[,\s]đn\s*$", low):
+        return "Đà Nẵng"
+    if re.search(r"[,\s]hn\s*$", low):
+        return "Hà Nội"
+    if re.search(r"[,\s]hcm\s*$", low):
+        return "Hồ Chí Minh"
+    return None
+
+
+def _is_garbage_address(raw_addr: str) -> bool:
+    return bool(_TIMESTAMP_ADDR_RE.match(raw_addr or ""))
+
+
+def _infer_dominant_city(
+    m1_restaurants: list[tuple[dict[str, Any], bool]],
+    m1_geos: list[tuple[float | None, float | None, str | None]],
+) -> str | None:
+    """Suy luận thành phố chủ đạo cho video Foodtour dựa trên raw_addr + kết quả Pass 1."""
+    votes: dict[str, int] = {}
+    for (r_dict, _), (lat, lon, norm_addr) in zip(m1_restaurants, m1_geos):
+        raw_addr = str(r_dict.get("address") or "").strip()
+        raw_city = _detect_city_in_text(raw_addr)
+        if raw_city:
+            votes[raw_city] = votes.get(raw_city, 0) + 3
+        if lat is not None and lon is not None and norm_addr and not _is_garbage_address(raw_addr):
+            norm_city = _detect_city_in_text(norm_addr)
+            if norm_city:
+                # Ưu tiên kết quả khớp được số nhà ở đầu norm_addr (vd "115 Đường Lý Tử Tấn, ...")
+                weight = 2 if re.match(r"^\d+[a-zA-Z0-9\/\-]*\s+", norm_addr.strip()) else 1
+                votes[norm_city] = votes.get(norm_city, 0) + weight
+
+    if not votes:
+        return None
+    ranked = sorted(votes.items(), key=lambda kv: kv[1], reverse=True)
+    top_city, top_votes = ranked[0]
+    if len(ranked) > 1 and ranked[1][1] == top_votes:
+        return None  # Hòa điểm -> không ép city sai
+    return top_city if top_votes >= 2 else None
+
+
 async def _geocode_name_and_address(
     rest_name: str,
     rest_addr: str,
@@ -265,6 +336,89 @@ async def _geocode_name_and_address(
         if (lat is None or lon is None) and rest_name and rest_addr:
             lat, lon, norm_addr = await ArcGISGeocoder.geocode_address(rest_name, client=geo_client)
         return lat, lon, norm_addr
+
+
+def _is_certain_flag(item: dict[str, Any], default_certain: bool = True) -> bool:
+    if "certain" not in item:
+        return default_certain
+    val = item.get("certain")
+    if isinstance(val, bool):
+        return val
+    return str(val).strip().lower() not in ("false", "0", "no", "none", "")
+
+
+def _extract_m1_restaurants(data: dict[str, Any]) -> list[tuple[dict[str, Any], bool]]:
+    """Trích xuất toàn bộ danh sách quán hợp lệ từ JSON mà AI Module 1 trả về.
+    Trả về danh sách [(restaurant_dict, is_certain), ...], ưu tiên PRIMARY_REVIEW_TARGET lên đầu,
+    lọc bỏ tên rác (UNKNOWN/N/A/...) và khử trùng theo (tên, địa chỉ) chuẩn hóa.
+    """
+    if not isinstance(data, dict):
+        return []
+
+    def _to_normalized_dict(item: Any, default_certain: bool = True) -> tuple[dict[str, Any] | None, bool]:
+        if not isinstance(item, dict):
+            return None, False
+        raw_name = item.get("name") or item.get("place_name") or item.get("restaurant_name")
+        if not _is_valid_place_name(raw_name):
+            return None, False
+        normalized = dict(item)
+        normalized["name"] = str(raw_name).strip()
+        normalized["address"] = str(item.get("address") or item.get("full_address") or "").strip()
+        return normalized, _is_certain_flag(item, default_certain=default_certain)
+
+    results: list[tuple[dict[str, Any], bool]] = []
+    seen_keys: set[tuple[str, str]] = set()
+
+    def _append_unique(entry: tuple[dict[str, Any] | None, bool]) -> None:
+        found, cert = entry
+        if not found:
+            return
+        dedupe_key = (
+            _normalize_match_text(found.get("name")),
+            _normalize_match_text(found.get("address")),
+        )
+        if dedupe_key in seen_keys:
+            return
+        seen_keys.add(dedupe_key)
+        results.append((found, cert))
+
+    # 1. Format danh sách chắc chắn: primary_targets, places, results...
+    for list_key in ("primary_targets", "places", "results", "predictions", "candidates", "extracted_places"):
+        items = data.get(list_key)
+        if isinstance(items, list) and items:
+            # Ưu tiên PRIMARY_REVIEW_TARGET lên đầu danh sách
+            for item in items:
+                if isinstance(item, dict) and str(item.get("role_prediction") or "").upper() == "PRIMARY_REVIEW_TARGET":
+                    _append_unique(_to_normalized_dict(item, default_certain=True))
+            for item in items:
+                _append_unique(_to_normalized_dict(item, default_certain=True))
+            if results:
+                return results
+
+    # 2. Format chuẩn 1 quán: data.restaurant
+    _append_unique(_to_normalized_dict(data.get("restaurant"), default_certain=True))
+    if results:
+        return results
+
+    # 3. Format không chắc chắn: uncertain_targets -> chỉ fallback sang M2 (VPR) nếu len == 1
+    uncertain_items = data.get("uncertain_targets")
+    if isinstance(uncertain_items, list) and uncertain_items:
+        for item in uncertain_items:
+            _append_unique(_to_normalized_dict(item, default_certain=False))
+        if results:
+            return results
+
+    # 4. Format phẳng ở cấp data: data.place_name / data.restaurant_name / data.name
+    _append_unique(_to_normalized_dict(data, default_certain=True))
+    return results
+
+
+def _extract_m1_restaurant(data: dict[str, Any]) -> tuple[dict[str, Any] | None, bool]:
+    """Giữ tương thích ngược: trả về quán đầu tiên từ _extract_m1_restaurants."""
+    items = _extract_m1_restaurants(data)
+    if items:
+        return items[0]
+    return None, False
 
 
 async def _call_module1(
@@ -303,8 +457,24 @@ async def _call_module1(
             return False, None, str(err_msg)[:300]
 
         data = resp_json.get("data")
-        if not isinstance(data, dict):
-            data = {}
+        if isinstance(data, list):
+            data = {"results": data}
+        elif not isinstance(data, dict):
+            data = dict(resp_json) if isinstance(resp_json, dict) else {}
+        else:
+            # Nếu kết quả quán nằm ở top-level ngoài data, ghép thêm vào để _extract_m1_restaurant đọc được
+            for top_key in (
+                "restaurant",
+                "primary_targets",
+                "uncertain_targets",
+                "extracted_places",
+                "places",
+                "results",
+                "predictions",
+                "candidates",
+            ):
+                if top_key in resp_json and top_key not in data:
+                    data[top_key] = resp_json[top_key]
         return True, data, None
     except Exception as exc:
         logger.warning("AI Module 1 gặp ngoại lệ: %s", exc)
@@ -355,23 +525,123 @@ async def _call_ai_and_geocode(
 
     data: dict[str, Any] = m1_data if isinstance(m1_data, dict) else {}
 
-    # Geocode địa chỉ từ Module 1 (nếu có)
-    m1_geo: tuple[float | None, float | None, str | None] = (None, None, None)
-    restaurant_data = data.get("restaurant")
-    has_m1_restaurant = bool(
-        restaurant_data
-        and isinstance(restaurant_data, dict)
-        and _is_valid_place_name(restaurant_data.get("name"))
+    # Ma trận 3 quy tắc phối hợp M1 (Hậu) <-> M2 (Lợi):
+    # 1. M1 trả >= 2 quán (Foodtour): Chặn hoàn toàn fallback sang M2, geocode song song tất cả quán bằng Semaphore(5).
+    # 2. M1 trả 0 quán HOẶC 1 quán nhưng certain=False: Cho phép fallback sang M2 nếu M2 MATCHED.
+    # 3. M1 trả đúng 1 quán chắc chắn (certain=True): Ưu tiên M1 (+ /enroll nếu M2 NEW_PLACE).
+    m1_restaurants = _extract_m1_restaurants(data)
+    is_foodtour = len(m1_restaurants) >= 2
+    m1_certain = m1_restaurants[0][1] if len(m1_restaurants) == 1 else False
+    use_m1_restaurants = is_foodtour or (
+        len(m1_restaurants) == 1 and (m1_certain or not vpr_matched)
     )
-    if has_m1_restaurant:
-        rest_name = str(restaurant_data.get("name")).strip()
-        rest_addr = str(restaurant_data.get("address") or "").strip()
-        m1_geo = await _geocode_name_and_address(rest_name, rest_addr)
 
-    # Nếu Module 1 không tìm ra quán nhưng VPR MATCHED và group_id không phải UUID (vd 79 quán seed venue_xxx)
-    # -> geocode trước ngoài DB session để Phase 3 lưu PostGIS tức thì
+    m1_geo: tuple[float | None, float | None, str | None] = (None, None, None)
+    m1_geos: list[tuple[float | None, float | None, str | None]] = []
+    if use_m1_restaurants and m1_restaurants:
+        if len(m1_restaurants) == 1:
+            rest_dict, _ = m1_restaurants[0]
+            m1_geo = await _geocode_name_and_address(
+                str(rest_dict.get("name") or "").strip(),
+                str(rest_dict.get("address") or "").strip(),
+            )
+            m1_geos = [m1_geo]
+        else:
+            # Foodtour: geocode toàn bộ danh sách với Semaphore(5) để không bị ArcGIS chặn rate-limit
+            sem = asyncio.Semaphore(5)
+
+            async def _geo_limited(r_name: str, r_addr: str) -> tuple[float | None, float | None, str | None]:
+                async with sem:
+                    return await _geocode_name_and_address(r_name, r_addr)
+
+            geo_results = await asyncio.gather(
+                *[
+                    _geo_limited(
+                        str(r_dict.get("name") or "").strip(),
+                        str(r_dict.get("address") or "").strip(),
+                    )
+                    for r_dict, _ in m1_restaurants
+                ],
+                return_exceptions=True,
+            )
+            m1_geos = [
+                (None, None, None) if isinstance(gres, Exception) else gres
+                for gres in geo_results
+            ]
+
+            # Pass 2 (2-Pass City Context): Suy luận thành phố chủ đạo cho Foodtour
+            # rồi geocode lại các quán thiếu tọa độ hoặc bị bay sang tỉnh/thành khác
+            dominant_city = _infer_dominant_city(m1_restaurants, m1_geos)
+            if dominant_city:
+                regeo_indices: list[int] = []
+                for idx, (r_dict, _) in enumerate(m1_restaurants):
+                    raw_addr = str(r_dict.get("address") or "").strip()
+                    _, _, norm_addr = m1_geos[idx]
+                    detected = _detect_city_in_text(norm_addr)
+                    if norm_addr is None or detected != dominant_city or _is_garbage_address(raw_addr):
+                        regeo_indices.append(idx)
+
+                if regeo_indices:
+                    logger.info(
+                        "Foodtour City Context='%s': kiểm tra/geocode lại %d/%d quán",
+                        dominant_city,
+                        len(regeo_indices),
+                        len(m1_restaurants),
+                    )
+
+                    async def _regeo_with_city(idx: int) -> tuple[int, tuple[float | None, float | None, str | None]]:
+                        r_dict, _ = m1_restaurants[idx]
+                        r_name = str(r_dict.get("name") or "").strip()
+                        r_addr = str(r_dict.get("address") or "").strip()
+                        if _is_garbage_address(r_addr):
+                            # Địa chỉ dạng mốc thời gian rác (vd "16:00 - Bánh bèo nậm lọc") -> không geocode bừa ra tỉnh khác
+                            return idx, (None, None, None)
+                        async with sem:
+                            city_addr = f"{r_addr}, {dominant_city}" if r_addr else ""
+                            # Thử rút gọn khoảng số nhà (vd "53-55 Nguyễn Văn Linh" -> "53 Nguyễn Văn Linh") nếu cần
+                            candidates_to_try = []
+                            if city_addr:
+                                candidates_to_try.append(city_addr)
+                                single_num = re.sub(r"^(\d+)\s*-\s*\d+\s+", r"\1 ", r_addr)
+                                if single_num != r_addr:
+                                    candidates_to_try.append(f"{single_num}, {dominant_city}")
+                            if r_name and r_addr:
+                                candidates_to_try.append(f"{r_name}, {r_addr}, {dominant_city}")
+                            elif r_name:
+                                candidates_to_try.append(f"{r_name}, {dominant_city}")
+
+                            async with httpx.AsyncClient(timeout=8.0) as geo_client:
+                                for q in candidates_to_try:
+                                    lat, lon, norm = await ArcGISGeocoder.geocode_address(q, client=geo_client)
+                                    if lat is not None and lon is not None and _detect_city_in_text(norm) == dominant_city:
+                                        return idx, (lat, lon, norm)
+                        return idx, (None, None, None)
+
+                    regeo_results = await asyncio.gather(
+                        *[_regeo_with_city(idx) for idx in regeo_indices],
+                        return_exceptions=True,
+                    )
+                    for item in regeo_results:
+                        if isinstance(item, Exception):
+                            continue
+                        r_idx, new_geo = item
+                        m1_geos[r_idx] = new_geo
+
+            m1_geo = m1_geos[0]
+    elif m1_ok and not m1_restaurants:
+        logger.warning(
+            "AI Module 1 HTTP 200 nhưng không tìm thấy tên quán hợp lệ. data keys=%s",
+            list(data.keys()),
+        )
+
+    # Lưu kèm mảng tọa độ vào data tạm trong RAM để _persist_analysis_result không cần đổi chữ ký
+    if m1_geos:
+        data = dict(data)
+        data["_foodspot_m1_geos"] = m1_geos
+
+    # Chỉ khi KHÔNG phải Foodtour và KHÔNG dùng kết quả M1 thì mới geocode kết quả VPR MATCHED
     vpr_geo: tuple[float | None, float | None, str | None] = (None, None, None)
-    if not has_m1_restaurant and vpr_matched and vpr_data:
+    if not use_m1_restaurants and vpr_matched and vpr_data:
         pred_group_id = vpr_data.get("predicted_group_id")
         if not VprService.try_parse_uuid(pred_group_id):
             vpr_name = str(vpr_data.get("predicted_venue_name") or "").strip()
@@ -382,10 +652,88 @@ async def _call_ai_and_geocode(
     return True, data, m1_geo, vpr_data, vpr_geo, None
 
 
-def _find_existing_place(db: Session, rest_name: str, rest_addr: str) -> Place | None:
-    """Tìm Place đã tồn tại theo tên & địa chỉ chuẩn hóa (không phân biệt hoa thường, khoảng trắng, dấu phẩy)."""
+def _haversine_meters(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    """Khoảng cách đường chim bay (mét) giữa 2 tọa độ WGS84."""
+    r = 6_371_000.0
+    p1 = math.radians(lat1)
+    p2 = math.radians(lat2)
+    dp = math.radians(lat2 - lat1)
+    dl = math.radians(lon2 - lon1)
+    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return 2 * r * math.atan2(math.sqrt(a), math.sqrt(max(0.0, 1.0 - a)))
+
+
+def _extract_primary_house_number(addr: str | None) -> str | None:
+    """Tách số nhà / số kiệt chính từ địa chỉ (vd: 'K280/23 Hoàng Diệu' -> '280', 'Kiệt 280 Đường Hoàng Diệu' -> '280')."""
+    if not addr:
+        return None
+    text = addr.strip().lower()
+    # Bỏ qua chuỗi dạng giờ mở cửa kiểu '16:00 - ...'
+    if re.match(r"^\d{1,2}:\d{2}\b", text):
+        return None
+    for seg in re.split(r"[,;]+", text):
+        seg = seg.strip()
+        if not seg:
+            continue
+        m = re.match(r"^(?:số|so|kiệt|kiet|ngõ|ngo|hẻm|hem|k\.?)\s*(\d{1,5})(?:[/\\-]\d+)*\b", seg)
+        if m:
+            return m.group(1)
+        m2 = re.match(r"^(\d{1,5})(?:[a-zA-Z]?)(?:[/\\-]\d+)*\s+\D", seg)
+        if m2:
+            # Tránh nhầm mã bưu chính 5-6 chữ số đứng một mình
+            num = m2.group(1)
+            if len(num) <= 4:
+                return num
+    return None
+
+
+def _extract_street_names(addr: str | None) -> set[str]:
+    """Tách tên đường chuẩn hóa từ các đoạn địa chỉ (phục vụ so khớp khi 1 bên thiếu số nhà)."""
+    if not addr:
+        return set()
+    streets: set[str] = set()
+    ignore = {
+        "đà nẵng", "da nang", "hà nội", "ha noi", "hồ chí minh", "ho chi minh",
+        "tp hcm", "tp đà nẵng", "tp hà nội", "việt nam", "viet nam", "vnm",
+        "hải châu", "bình hiên", "ba đình", "hoàn kiếm", "thanh khê", "sơn trà",
+        "cẩm lệ", "ngũ hành sơn", "quận 1", "quận 3", "quận 7", "bình thạnh",
+    }
+    for seg in re.split(r"[,;]+", addr.lower()):
+        s = seg.strip()
+        if not s:
+            continue
+        # Chỉ ưu tiên đoạn có tiền tố đường/phố hoặc đã bỏ số nhà/kiệt
+        has_street_prefix = bool(re.search(r"\b(?:đường|duong|phố|pho)\b", s))
+        s = re.sub(r"^(?:số|so|kiệt|kiet|ngõ|ngo|hẻm|hem|k\.?)\s*\d{1,5}(?:[/\\-]\d+)*\s*", "", s)
+        s = re.sub(r"^\d{1,5}[a-zA-Z]?(?:[/\\-]\d+)*\s+", "", s)
+        s = re.sub(r"\b(?:đường|duong|phố|pho|p\.?|phường|phuong|q\.?|quận|quan)\b", " ", s)
+        s = re.sub(r"\s+", " ", s).strip()
+        if has_street_prefix and len(s) >= 4 and s not in ignore:
+            streets.add(s)
+        elif not has_street_prefix and len(s) >= 5 and s not in ignore and not s.isdigit():
+            # Vẫn thêm đoạn tên đường không có tiền tố 'Đường' (vd: 'K280/23 Hoàng Diệu')
+            if not re.match(r"^(?:tp|tx|tt)\b", s):
+                streets.add(s)
+    return streets
+
+
+def _find_existing_place(
+    db: Session,
+    rest_name: str,
+    rest_addr: str,
+    *,
+    lat: float | None = None,
+    lon: float | None = None,
+    norm_addr: str | None = None,
+) -> Place | None:
+    """Tìm Place đã tồn tại theo tên chuẩn hóa + so khớp 3 tầng:
+    1) Địa chỉ / địa chỉ chuẩn hóa trùng hoặc chứa nhau.
+    2) Cả hai đều có số nhà: cùng số nhà + <= 200m thì gộp; khác số nhà KHÔNG gộp (bảo vệ chi nhánh 2).
+    3) Một bên thiếu số nhà (địa chỉ mơ hồ): chỉ gộp khi cùng tên đường + khoảng cách <= 150m.
+    """
     norm_name = _normalize_match_text(rest_name)
-    norm_addr = _normalize_match_text(rest_addr)
+    in_addr_norm = _normalize_match_text(rest_addr)
+    in_geo_norm = _normalize_match_text(norm_addr)
     if not norm_name:
         return None
 
@@ -396,7 +744,6 @@ def _find_existing_place(db: Session, rest_name: str, rest_addr: str) -> Place |
     ).all()
 
     if not candidates:
-        # Thử đối chiếu rộng hơn khi khác dấu phẩy/nhiều khoảng trắng
         all_like = db.scalars(
             select(Place).where(Place.name.ilike(f"%{rest_name.strip()[:40]}%")).limit(20)
         ).all()
@@ -405,14 +752,58 @@ def _find_existing_place(db: Session, rest_name: str, rest_addr: str) -> Place |
     if not candidates:
         return None
 
-    if not norm_addr:
+    if not in_addr_norm and not in_geo_norm:
         return candidates[0]
 
+    # Tầng 1: Trùng hoặc chứa chuỗi địa chỉ (nhanh, chính xác cao)
     for cand in candidates:
         c_addr = _normalize_match_text(cand.address)
         c_norm = _normalize_match_text(cand.normalized_address)
-        if c_addr == norm_addr or c_norm == norm_addr or (c_addr and (norm_addr in c_addr or c_addr in norm_addr)):
+        for incoming in (in_addr_norm, in_geo_norm):
+            if not incoming:
+                continue
+            if c_addr == incoming or c_norm == incoming:
+                return cand
+            if c_addr and (incoming in c_addr or c_addr in incoming):
+                return cand
+            if c_norm and (incoming in c_norm or c_norm in incoming):
+                return cand
+
+    # Tầng 2 & 3: So số nhà / tên đường + khoảng cách GPS Haversine
+    in_best_addr = norm_addr or rest_addr
+    in_house = _extract_primary_house_number(norm_addr) or _extract_primary_house_number(rest_addr)
+    in_streets = _extract_street_names(norm_addr) | _extract_street_names(rest_addr)
+
+    for cand in candidates:
+        c_house = _extract_primary_house_number(cand.normalized_address) or _extract_primary_house_number(cand.address)
+        has_coords = (
+            lat is not None
+            and lon is not None
+            and cand.latitude is not None
+            and cand.longitude is not None
+        )
+        dist_m = _haversine_meters(lat, lon, cand.latitude, cand.longitude) if has_coords else None
+
+        if in_house and c_house:
+            # Cả 2 đều có số nhà: khác số nhà thì tuyệt đối KHÔNG gộp (chi nhánh 2 gần nhau)
+            if in_house != c_house:
+                continue
+            if dist_m is None or dist_m <= 200.0:
+                return cand
+            continue
+
+        # 1 bên thiếu số nhà (địa chỉ mơ hồ): cần cùng tên đường + <= 150m
+        if not has_coords or dist_m is None or dist_m > 150.0:
+            continue
+        c_streets = _extract_street_names(cand.normalized_address) | _extract_street_names(cand.address)
+        if in_streets and c_streets and (in_streets & c_streets):
             return cand
+        # Fallback nhẹ khi tên đường nằm nguyên dạng trong chuỗi địa chỉ kia (vd khác tiền tố)
+        if in_best_addr and cand.normalized_address:
+            for st in in_streets:
+                if len(st) >= 5 and st in (cand.normalized_address or "").lower():
+                    return cand
+
     return None
 
 
@@ -467,17 +858,18 @@ def _persist_analysis_result(
         video.transcript_text = transcript_text
 
     result_place: Place | None = None
-    restaurant_data = data.get("restaurant")
-    has_m1_restaurant = bool(
-        restaurant_data
-        and isinstance(restaurant_data, dict)
-        and _is_valid_place_name(restaurant_data.get("name"))
+    m1_restaurants = _extract_m1_restaurants(data)
+    is_foodtour = len(m1_restaurants) >= 2
+    m1_certain = m1_restaurants[0][1] if len(m1_restaurants) == 1 else False
+    # 3 quy tắc phối hợp M1 <-> M2:
+    # - Foodtour (>= 2 quán M1): luôn dùng toàn bộ quán M1, chặn fallback M2 & không gọi /enroll.
+    # - 1 quán M1 certain=False + M2 MATCHED: nhường cho M2.
+    # - 1 quán M1 certain=True + M2 NEW_PLACE: lưu quán & gọi /enroll ngầm.
+    has_m1_restaurants = is_foodtour or (
+        len(m1_restaurants) == 1 and (m1_certain or vpr_decision != "MATCHED")
     )
 
-    if has_m1_restaurant:
-        rest_name = str(restaurant_data.get("name")).strip()
-        rest_addr = str(restaurant_data.get("address") or "").strip()
-        raw_conf = str(restaurant_data.get("confidence_status") or "MEDIUM").strip().upper()
+    if has_m1_restaurants and m1_restaurants:
         conf_map = {
             "CAO": "HIGH",
             "HIGH": "HIGH",
@@ -490,53 +882,106 @@ def _persist_analysis_result(
             "THAP": "LOW",
             "LOW": "LOW",
         }
-        confidence_status = conf_map.get(raw_conf, "MEDIUM")
-        evidence_sources = list(restaurant_data.get("evidence_sources") or [])
-        if vpr_decision == "MATCHED" and "VPR" not in evidence_sources:
-            evidence_sources.append("VPR")
-        evidence = restaurant_data.get("evidence")
+        m1_geos_raw = data.get("_foodspot_m1_geos")
+        saved_places: list[Place] = []
+        first_with_coords: Place | None = None
 
-        if video and (not video.title or video.title.strip() == "Video review ẩm thực"):
-            video.title = rest_name
+        for idx, (restaurant_data, _) in enumerate(m1_restaurants):
+            rest_name = str(restaurant_data.get("name")).strip()
+            rest_addr = str(restaurant_data.get("address") or "").strip()
+            if isinstance(m1_geos_raw, list) and idx < len(m1_geos_raw):
+                r_lat, r_lon, r_norm_addr = m1_geos_raw[idx]
+            else:
+                r_lat, r_lon, r_norm_addr = geo_tuple if idx == 0 else (None, None, None)
+
+            raw_conf = str(restaurant_data.get("confidence_status") or "MEDIUM").strip().upper()
+            confidence_status = conf_map.get(raw_conf, "MEDIUM")
+            evidence_sources = list(restaurant_data.get("evidence_sources") or [])
+            if not is_foodtour and vpr_decision == "MATCHED" and "VPR" not in evidence_sources:
+                evidence_sources.append("VPR")
+            evidence = restaurant_data.get("evidence")
+
+            existing_place = _find_existing_place(
+                db,
+                rest_name,
+                rest_addr,
+                lat=r_lat,
+                lon=r_lon,
+                norm_addr=r_norm_addr,
+            )
+            if existing_place:
+                cur_place = existing_place
+                if r_lat is not None and r_lon is not None and not cur_place.location:
+                    cur_place.latitude = r_lat
+                    cur_place.longitude = r_lon
+                    cur_place.normalized_address = r_norm_addr
+                    cur_place.location = WKTElement(f"POINT({r_lon} {r_lat})", srid=4326)
+            else:
+                loc_wkt = (
+                    WKTElement(f"POINT({r_lon} {r_lat})", srid=4326)
+                    if (r_lat is not None and r_lon is not None)
+                    else None
+                )
+                cur_place = Place(
+                    name=rest_name,
+                    address=rest_addr,
+                    normalized_address=r_norm_addr,
+                    location=loc_wkt,
+                    latitude=r_lat,
+                    longitude=r_lon,
+                    category=restaurant_data.get("category") or "Quán ăn",
+                )
+                db.add(cur_place)
+                db.flush()
+
+            saved_places.append(cur_place)
+            if first_with_coords is None and cur_place.latitude is not None and cur_place.longitude is not None:
+                first_with_coords = cur_place
+
+            if video and cur_place:
+                match_existing = db.scalar(
+                    select(VideoPlaceMatch).where(
+                        VideoPlaceMatch.video_id == video.id,
+                        VideoPlaceMatch.place_id == cur_place.id,
+                    )
+                )
+                if not match_existing:
+                    db.add(
+                        VideoPlaceMatch(
+                            video_id=video.id,
+                            place_id=cur_place.id,
+                            confidence_status=confidence_status,
+                            evidence_sources=evidence_sources,
+                            evidence=evidence,
+                        )
+                    )
+                else:
+                    match_existing.confidence_status = confidence_status
+                    if evidence_sources:
+                        match_existing.evidence_sources = evidence_sources
+                    if evidence:
+                        match_existing.evidence = evidence
+
+        # Ưu tiên quán đầu tiên có tọa độ làm result_place đại diện cho lịch sử & luồng cũ
+        result_place = first_with_coords or (saved_places[0] if saved_places else None)
+
+        if video and result_place and (not video.title or video.title.strip() == "Video review ẩm thực"):
+            video.title = (
+                f"Foodtour {len(saved_places)} quán ({result_place.name}...)"
+                if is_foodtour
+                else result_place.name
+            )
 
         logger.info(
-            "Trích xuất Module 1 thành công: quán='%s', địa chỉ='%s', lat=%s, lon=%s, vpr=%s",
-            rest_name,
-            rest_addr,
-            lat,
-            lon,
+            "Trích xuất Module 1 thành công (%d quán, foodtour=%s): đại diện='%s', vpr=%s",
+            len(saved_places),
+            is_foodtour,
+            result_place.name if result_place else None,
             vpr_decision,
         )
 
-        existing_place = _find_existing_place(db, rest_name, rest_addr)
-
-        if existing_place:
-            result_place = existing_place
-            if lat is not None and lon is not None and not result_place.location:
-                result_place.latitude = lat
-                result_place.longitude = lon
-                result_place.normalized_address = norm_addr
-                result_place.location = WKTElement(f"POINT({lon} {lat})", srid=4326)
-        else:
-            loc_wkt = (
-                WKTElement(f"POINT({lon} {lat})", srid=4326)
-                if (lat is not None and lon is not None)
-                else None
-            )
-            result_place = Place(
-                name=rest_name,
-                address=rest_addr,
-                normalized_address=norm_addr,
-                location=loc_wkt,
-                latitude=lat,
-                longitude=lon,
-                category=restaurant_data.get("category") or "Quán ăn",
-            )
-            db.add(result_place)
-            db.flush()
-
-        # Trường hợp 1 của ma trận: Module 1 tìm ra quán + Module 2 trả về NEW_PLACE -> kích hoạt enroll ngầm
-        if vpr_decision == "NEW_PLACE" and result_place is not None:
+        # Trường hợp 3: CHỈ khi M1 trả đúng 1 quán chắc chắn (certain=True) + M2 trả NEW_PLACE -> nạp ngầm /enroll
+        if not is_foodtour and m1_certain and vpr_decision == "NEW_PLACE" and result_place is not None:
             enroll_payload = {
                 "url": (video.video_url if video and video.video_url else analysis.submitted_url),
                 "group_id": str(result_place.id),
@@ -544,30 +989,6 @@ def _persist_analysis_result(
                 "venue_name": result_place.name,
                 "address": result_place.normalized_address or result_place.address or "",
             }
-
-        if video and result_place:
-            match_existing = db.scalar(
-                select(VideoPlaceMatch).where(
-                    VideoPlaceMatch.video_id == video.id,
-                    VideoPlaceMatch.place_id == result_place.id,
-                )
-            )
-            if not match_existing:
-                db.add(
-                    VideoPlaceMatch(
-                        video_id=video.id,
-                        place_id=result_place.id,
-                        confidence_status=confidence_status,
-                        evidence_sources=evidence_sources,
-                        evidence=evidence,
-                    )
-                )
-            else:
-                match_existing.confidence_status = confidence_status
-                if evidence_sources:
-                    match_existing.evidence_sources = evidence_sources
-                if evidence:
-                    match_existing.evidence = evidence
 
     elif vpr_decision == "MATCHED" and isinstance(vpr_data, dict):
         # Trường hợp 3 của ma trận: Module 1 không ra chữ nhưng Module 2 (VPR) nhận diện thành công
@@ -584,7 +1005,14 @@ def _persist_analysis_result(
                 result_place = found_by_id
 
         if result_place is None and vpr_name:
-            result_place = _find_existing_place(db, vpr_name, vpr_addr)
+            result_place = _find_existing_place(
+                db,
+                vpr_name,
+                vpr_addr,
+                lat=vpr_lat,
+                lon=vpr_lon,
+                norm_addr=vpr_norm_addr,
+            )
 
         if result_place is None and vpr_name:
             loc_wkt = (

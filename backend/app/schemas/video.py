@@ -49,6 +49,7 @@ class VideoSubmitResponse(BaseModel):
     status: str
     cached: bool = False
     restaurant: RestaurantSummary | None = None
+    restaurants: list[RestaurantSummary] = []
     created_at: datetime
 
 
@@ -63,6 +64,7 @@ class AnalysisStatusResponse(BaseModel):
     priority: int = 1
     result_place_id: UUID | None = None
     restaurant: RestaurantSummary | None = None
+    restaurants: list[RestaurantSummary] = []
     keyframes_data: list | dict | None = None
     ocr_data: list | dict | None = None
     execution_metrics: dict | None = None

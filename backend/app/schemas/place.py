@@ -85,6 +85,7 @@ class HotPlaceResponse(BaseModel):
     category: str | None = None
     description: str | None = None
     video_count: int = 0
+    video_place_count: int = 1
     save_count: int = 0
     hot_score: int = 0
     platform_video_id: str | None = None

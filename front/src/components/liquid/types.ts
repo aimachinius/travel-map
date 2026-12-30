@@ -17,11 +17,12 @@ export interface VideoPlaylistItem {
   placeId?: string
   videoId?: string
   videoCount?: number
+  videoPlaceCount?: number
   matchedVideoCount?: number
   isSaved?: boolean
 }
 
-export type MapViewMode = 'explore' | 'place-review'
+export type MapViewMode = 'explore' | 'place-review' | 'foodtour'
 
 export interface PlaceReviewState {
   placeId: string
